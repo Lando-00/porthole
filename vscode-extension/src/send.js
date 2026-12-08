@@ -23,6 +23,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 
 const { diag } = require("./log");
+const { resolveWindowBinding, hasLiveSessionLock } = require("./session");
 
 const MAX_SELECTION = 16 * 1024;
 const MAX_MESSAGE = 32 * 1024;
@@ -192,19 +193,60 @@ function sweepAcks() {
     }
 }
 
-/**
- * Which session to send to.
- *
- * One is unambiguous. Several means asking, because guessing wrong sends your
- * question to the wrong conversation.
- */
+function resolveEndpointSelection({ boundSession, conflicted = false, endpoints, hasLiveLock }) {
+    if (conflicted) {
+        return {
+            kind: "unavailable",
+            reason: "bound-conflicted",
+            message:
+                "porthole: this window has conflicting Copilot session bindings. Remove the extra session folder before sending.",
+        };
+    }
+    const targetId = boundSession ? String(boundSession.id).toLowerCase() : null;
+    const candidates = boundSession
+        ? endpoints.filter(
+              (e) => typeof e.sessionId === "string" && e.sessionId.toLowerCase() === targetId,
+          )
+        : endpoints;
+    if (candidates.length === 1) return { kind: "selected", endpoint: candidates[0] };
+    if (candidates.length > 1) return { kind: "pick", candidates };
+    if (boundSession) {
+        if (hasLiveLock) {
+            return {
+                kind: "unavailable",
+                reason: "bound-dormant",
+                message:
+                    "porthole: this window's Copilot session is running, but its Porthole bridge is dormant. Run /porthole or /cops in that Copilot session to wake it.",
+            };
+        }
+        return {
+            kind: "unavailable",
+            reason: "bound-disconnected",
+            message:
+                "porthole: this window's Copilot session has no live Porthole CLI endpoint. Resume that session and run /porthole or /cops to reconnect.",
+        };
+    }
+    return {
+        kind: "unavailable",
+        reason: "unbound-none",
+        message: "porthole: no Copilot CLI session is running with the porthole plugin loaded.",
+    };
+}
+
 async function pickEndpoint() {
+    const binding = resolveWindowBinding();
+    const boundSession = binding.session;
     const endpoints = findEndpoints();
-    if (endpoints.length === 0) return null;
-    if (endpoints.length === 1) return endpoints[0];
+    const decision = resolveEndpointSelection({
+        boundSession,
+        conflicted: binding.state === "conflicted",
+        endpoints,
+        hasLiveLock: Boolean(boundSession && hasLiveSessionLock(boundSession.dir)),
+    });
+    if (decision.kind === "selected" || decision.kind === "unavailable") return decision;
 
     const here = (vscode.workspace.workspaceFolders || [])[0]?.uri.fsPath?.toLowerCase();
-    const items = endpoints.map((e) => ({
+    const items = decision.candidates.map((e) => ({
         label: `$(comment-discussion) ${e.sessionName || path.basename(e.cwd || "session")}`,
         description: e.cwd === undefined ? "" : e.cwd,
         detail:
@@ -215,9 +257,11 @@ async function pickEndpoint() {
     }));
     const picked = await vscode.window.showQuickPick(items, {
         title: "porthole: send to which Copilot session?",
-        placeHolder: "More than one CLI session is running",
+        placeHolder: boundSession
+            ? "More than one CLI process is attached to this session"
+            : "More than one CLI session is running",
     });
-    return picked ? picked.endpoint : undefined; // undefined = cancelled
+    return picked ? { kind: "selected", endpoint: picked.endpoint } : { kind: "cancelled" };
 }
 
 // --- composing --------------------------------------------------------------
@@ -263,14 +307,13 @@ async function send({ withHistory }) {
         return;
     }
 
-    const endpoint = await pickEndpoint();
-    if (endpoint === undefined && findEndpoints().length > 1) return; // cancelled
-    if (!endpoint) {
-        vscode.window.showWarningMessage(
-            "porthole: no Copilot CLI session is running with the porthole plugin loaded.",
-        );
+    const outcome = await pickEndpoint();
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "unavailable") {
+        vscode.window.showWarningMessage(outcome.message);
         return;
     }
+    const endpoint = outcome.endpoint;
     if (withHistory && !(Array.isArray(endpoint.capabilities) && endpoint.capabilities.includes(SELECTION_HISTORY))) {
         vscode.window.showWarningMessage(
             "porthole: that Copilot session's porthole plugin cannot receive line history. " +
@@ -331,6 +374,35 @@ async function send({ withHistory }) {
     if (encoded.length > MAX_MESSAGE) {
         vscode.window.showWarningMessage("porthole: that selection is too large to send.");
         return;
+    }
+
+    const currentBinding = resolveWindowBinding();
+    if (currentBinding.state === "conflicted") {
+        vscode.window.showWarningMessage(
+            "porthole: this window has conflicting Copilot session bindings. Remove the extra session folder before sending.",
+        );
+        return;
+    }
+    if (currentBinding.state === "bound") {
+        const liveEndpoint = findEndpoints().find((e) => e.endpointId === endpoint.endpointId);
+        if (!liveEndpoint) {
+            const decision = resolveEndpointSelection({
+                boundSession: currentBinding.session,
+                endpoints: [],
+                hasLiveLock: hasLiveSessionLock(currentBinding.session.dir),
+            });
+            vscode.window.showWarningMessage(decision.message);
+            return;
+        }
+        if (
+            typeof liveEndpoint.sessionId !== "string" ||
+            liveEndpoint.sessionId.toLowerCase() !== currentBinding.session.id.toLowerCase()
+        ) {
+            vscode.window.showWarningMessage(
+                "porthole: this window's Session Binding changed while sending; nothing was sent.",
+            );
+            return;
+        }
     }
 
     const written = write(message, encoded);
@@ -430,4 +502,10 @@ function activate(context) {
     );
 }
 
-module.exports = { activate, findEndpoints, sendToCopilot, sendToCopilotWithHistory };
+module.exports = {
+    activate,
+    findEndpoints,
+    resolveEndpointSelection,
+    sendToCopilot,
+    sendToCopilotWithHistory,
+};
