@@ -18,6 +18,14 @@ import {
 import { isGitRepo, projectRoot } from "../extensions/porthole/lib/git.mjs";
 import * as endpoint from "../extensions/porthole/lib/endpoint.mjs";
 import { describePlan, openSession, planOpenSession } from "../extensions/porthole/lib/opensession.mjs";
+import { annotate, goto, parseTarget, resolveFile } from "../extensions/porthole/lib/annotate.mjs";
+import { changes } from "../extensions/porthole/lib/changes.mjs";
+import { doctor } from "../extensions/porthole/lib/doctor.mjs";
+import { example } from "../extensions/porthole/lib/guide.mjs";
+import { previewChanges } from "../extensions/porthole/lib/preview.mjs";
+import { problems } from "../extensions/porthole/lib/problems.mjs";
+import { review } from "../extensions/porthole/lib/reviews.mjs";
+import { tour } from "../extensions/porthole/lib/tour.mjs";
 
 function makeTempDir(prefix) {
     return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -439,5 +447,204 @@ test("planOpenSession resolves live CWD from workspace.yaml while honoring expli
         rmSync(fakeHome, { recursive: true, force: true });
         rmSync(repoA, { recursive: true, force: true });
         rmSync(repoB, { recursive: true, force: true });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Remaining CLI modules: live session CWD resolution across entrypoints
+// ---------------------------------------------------------------------------
+
+test("changes resolves live session CWD while preserving explicit deps.cwd override", async () => {
+    const repoA = makeGitRepo("porthole-changes-liveA-");
+    const repoB = makeGitRepo("porthole-changes-liveB-");
+    try {
+        writeFileSync(join(repoA, "alpha.txt"), "hello alpha\n", "utf8");
+        writeFileSync(join(repoB, "beta.txt"), "hello beta\n", "utf8");
+
+        const session = createFakeSession({
+            rpc: {
+                metadata: {
+                    async snapshot() {
+                        return { workingDirectory: repoA };
+                    },
+                },
+            },
+        });
+
+        const fromLive = await changes({}, () => session);
+        assert.equal(fromLive.includes("alpha.txt"), true);
+        assert.equal(fromLive.includes("beta.txt"), false);
+
+        const fromOverride = await changes({}, () => session, { cwd: repoB });
+        assert.equal(fromOverride.includes("beta.txt"), true);
+        assert.equal(fromOverride.includes("alpha.txt"), false);
+    } finally {
+        rmSync(repoA, { recursive: true, force: true });
+        rmSync(repoB, { recursive: true, force: true });
+    }
+});
+
+test("annotate, parseTarget, and goto resolve relative files against live session CWD", async () => {
+    const repo = makeGitRepo("porthole-annotate-live-");
+    const fakeHome = makeTempDir("porthole-annotate-home-");
+    const prevHome = process.env.COPILOT_HOME;
+    process.env.COPILOT_HOME = fakeHome;
+    try {
+        const relFile = "unique-live-file.js";
+        const absFile = join(repo, relFile);
+        writeFileSync(absFile, "export const x = 1;\n", "utf8");
+
+        // parseTarget with explicit cwd identifies relative file that does not exist in process.cwd()
+        assert.deepEqual(parseTarget(relFile, repo), { kind: "file", file: relFile });
+        assert.equal(samePath(resolveFile(relFile, process.platform === "win32" ? `\\\\?\\${repo}\\` : repo), absFile), true);
+
+        const session = createFakeSession({
+            workspacePath: join(fakeHome, "session-state", "sess-ann"),
+            rpc: {
+                metadata: {
+                    async snapshot() {
+                        return { workingDirectory: repo };
+                    },
+                },
+            },
+        });
+
+        // No companion running, so annotate resolves the file (does NOT report "none of those files exist")
+        const annOut = await annotate(
+            { annotations: [{ file: relFile, startLine: 1, message: "note" }] },
+            undefined,
+            () => session,
+        );
+        assert.doesNotMatch(annOut, /none of those files exist/);
+
+        // goto resolves the file in live repo (does NOT report "file not found")
+        const gotoOut = await goto(session, `${relFile}:1`);
+        assert.doesNotMatch(gotoOut, /file not found/);
+    } finally {
+        if (prevHome === undefined) delete process.env.COPILOT_HOME;
+        else process.env.COPILOT_HOME = prevHome;
+        rmSync(fakeHome, { recursive: true, force: true });
+        rmSync(repo, { recursive: true, force: true });
+    }
+});
+
+test("tour resolves step files against live session CWD and honors deps.cwd override", async () => {
+    const repoA = makeGitRepo("porthole-tour-liveA-");
+    const repoB = makeGitRepo("porthole-tour-liveB-");
+    const fakeHome = makeTempDir("porthole-tour-home-");
+    const prevHome = process.env.COPILOT_HOME;
+    process.env.COPILOT_HOME = fakeHome;
+    try {
+        writeFileSync(join(repoA, "step-a.js"), "export const a = 1;\n", "utf8");
+        writeFileSync(join(repoB, "step-b.js"), "export const b = 2;\n", "utf8");
+
+        const session = createFakeSession({
+            workspacePath: join(fakeHome, "session-state", "sess-tour"),
+            rpc: {
+                metadata: {
+                    async snapshot() {
+                        return { workingDirectory: repoA };
+                    },
+                },
+            },
+        });
+
+        // Live CWD is repoA: step-a.js exists (no "none of those files exist")
+        const resLive = await tour(
+            { title: "Live", steps: [{ file: "step-a.js", startLine: 1, endLine: 1, stepTitle: "A", narration: "n" }] },
+            () => session,
+        );
+        assert.doesNotMatch(resLive, /none of those files exist/);
+
+        // Override deps.cwd to repoB: step-b.js exists
+        const resOverride = await tour(
+            { title: "Override", steps: [{ file: "step-b.js", startLine: 1, endLine: 1, stepTitle: "B", narration: "n" }] },
+            () => session,
+            { cwd: repoB },
+        );
+        assert.doesNotMatch(resOverride, /none of those files exist/);
+    } finally {
+        if (prevHome === undefined) delete process.env.COPILOT_HOME;
+        else process.env.COPILOT_HOME = prevHome;
+        rmSync(fakeHome, { recursive: true, force: true });
+        rmSync(repoA, { recursive: true, force: true });
+        rmSync(repoB, { recursive: true, force: true });
+    }
+});
+
+test("guide example and doctor use live session CWD instead of startup process.cwd()", async () => {
+    const repo = makeGitRepo("porthole-guide-doc-");
+    const fakeHome = makeTempDir("porthole-guide-home-");
+    const prevHome = process.env.COPILOT_HOME;
+    process.env.COPILOT_HOME = fakeHome;
+    try {
+        // Create a source file large enough (>= 700 bytes) for candidateFiles
+        writeFileSync(join(repo, "live-module.mjs"), `// ${"x".repeat(800)}\nexport const ok = true;\n`, "utf8");
+
+        const sentPrompts = [];
+        const logged = [];
+        const session = {
+            ...createFakeSession({
+                workspacePath: join(fakeHome, "session-state", "sess-guide"),
+                rpc: {
+                    metadata: {
+                        async snapshot() {
+                            return { workingDirectory: repo };
+                        },
+                    },
+                },
+            }),
+            async send(payload) {
+                sentPrompts.push(payload.prompt);
+            },
+            async log(text) {
+                logged.push(text);
+            },
+        };
+
+        await example(session);
+        assert.equal(sentPrompts.length, 1);
+        assert.equal(sentPrompts[0].includes(`Project root: ${repo}`), true);
+        assert.equal(sentPrompts[0].includes("live-module.mjs"), true);
+
+        await doctor(session, { sessionId: "sess-guide" });
+        assert.equal(logged.length, 1);
+        assert.equal(logged[0].includes(repo), true);
+    } finally {
+        if (prevHome === undefined) delete process.env.COPILOT_HOME;
+        else process.env.COPILOT_HOME = prevHome;
+        rmSync(fakeHome, { recursive: true, force: true });
+        rmSync(repo, { recursive: true, force: true });
+    }
+});
+
+test("problems, previewChanges, and review resolve live session CWD without crashing", async () => {
+    const repo = makeGitRepo("porthole-misc-live-");
+    const fakeHome = makeTempDir("porthole-misc-home-");
+    const prevHome = process.env.COPILOT_HOME;
+    process.env.COPILOT_HOME = fakeHome;
+    try {
+        let rpcCalls = 0;
+        const session = createFakeSession({
+            workspacePath: join(fakeHome, "session-state", "sess-misc"),
+            rpc: {
+                metadata: {
+                    async snapshot() {
+                        rpcCalls += 1;
+                        return { workingDirectory: repo };
+                    },
+                },
+            },
+        });
+
+        await problems({}, () => session);
+        await previewChanges({ changes: [{ file: "a.txt", content: "hi" }] }, () => session);
+        await review({ action: "save", title: "t" }, () => session);
+        assert.equal(rpcCalls >= 3, true);
+    } finally {
+        if (prevHome === undefined) delete process.env.COPILOT_HOME;
+        else process.env.COPILOT_HOME = prevHome;
+        rmSync(fakeHome, { recursive: true, force: true });
+        rmSync(repo, { recursive: true, force: true });
     }
 });

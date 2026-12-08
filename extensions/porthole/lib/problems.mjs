@@ -5,6 +5,7 @@
 // This asks it.
 
 import { callCompanion, explain } from "./companion.mjs";
+import { resolveSessionCwd } from "./cwd.mjs";
 import { companionOptions } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -51,7 +52,7 @@ function format(result, root) {
 }
 
 export async function problems(args = {}, sessionSource = null) {
-    const root = process.cwd();
+    const root = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "diagnostics",
         {

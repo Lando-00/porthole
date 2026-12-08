@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 
 import { callCompanion, explain } from "./companion.mjs";
+import { resolveSessionCwd } from "./cwd.mjs";
 import { companionOptions } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -18,7 +19,7 @@ function normaliseChanges(changes, cwd) {
 }
 
 export async function previewChanges(args, sessionSource) {
-    const cwd = process.cwd();
+    const cwd = await resolveSessionCwd(sessionSource);
     const changes = normaliseChanges(args?.changes, cwd);
     if (changes.length === 0) return "porthole: no proposed changes were supplied.";
     if (changes.some((change) => !change.file || change.content === null)) {

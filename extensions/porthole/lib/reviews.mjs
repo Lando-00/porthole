@@ -12,6 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { callCompanion, explain } from "./companion.mjs";
+import { resolveSessionCwd } from "./cwd.mjs";
 import { ensureCompanion } from "./ensure.mjs";
 import { copilotHome } from "./config.mjs";
 import { companionOptions, sessionPath } from "./target.mjs";
@@ -130,7 +131,6 @@ function describeFindings(review, resolution) {
 
 export async function review(args = {}, getSession = null) {
     const action = args.action || "list";
-    const root = process.cwd();
 
     if (action === "list") {
         return describeList(
@@ -141,6 +141,8 @@ export async function review(args = {}, getSession = null) {
             }),
         );
     }
+
+    const root = await resolveSessionCwd(getSession);
 
     if (action === "save") {
         const result = await callCompanion(
@@ -204,10 +206,11 @@ export async function review(args = {}, getSession = null) {
 }
 
 async function discoverReviews(args = {}, getSession = null) {
+    const cwd = await resolveSessionCwd(getSession);
     const result = await callCompanion(
         "review-discover",
         { repo: args.repo, sourceSessionId: args.sourceSessionId, limit: args.limit },
-        companionOptions(process.cwd(), getSession),
+        companionOptions(cwd, getSession),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     const reviews = result.result?.reviews || [];
@@ -220,6 +223,7 @@ async function discoverReviews(args = {}, getSession = null) {
 }
 
 async function importSavedReview(args = {}, getSession = null) {
+    const cwd = await resolveSessionCwd(getSession);
     const result = await callCompanion(
         "review-import",
         {
@@ -228,7 +232,7 @@ async function importSavedReview(args = {}, getSession = null) {
             targetSlug: args.targetSlug,
             replace: args.replace === true,
         },
-        companionOptions(process.cwd(), getSession),
+        companionOptions(cwd, getSession),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.imported === false) {

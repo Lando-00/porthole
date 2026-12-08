@@ -13,6 +13,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { callCompanion, explain } from "./companion.mjs";
 import { config } from "./config.mjs";
+import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
 import { launchEditor, resolveEditorTarget } from "./editor.mjs";
 import { companionOptions } from "./target.mjs";
@@ -27,7 +28,8 @@ const SEVERITIES = ["info", "warn", "error", "note"];
 export function resolveFile(file, cwd = process.cwd()) {
     if (!file) return null;
     if (isAbsolute(file) && existsSync(file)) return file;
-    for (const base of [projectRoot(cwd), cwd]) {
+    const baseCwd = normalizeCwd(cwd) || cwd;
+    for (const base of [projectRoot(baseCwd), baseCwd]) {
         const candidate = join(base, file);
         if (existsSync(candidate)) return resolve(candidate);
     }
@@ -55,14 +57,15 @@ function canUseUntargetedFallback(result, sessionSource) {
  */
 export async function annotate(
     { title, clearExisting, annotations, focus },
-    cwd = process.cwd(),
+    cwd = null,
     sessionSource = null,
 ) {
+    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(sessionSource));
     const entries = [];
     const missing = [];
 
     for (const raw of annotations || []) {
-        const file = resolveFile(raw.file, cwd);
+        const file = resolveFile(raw.file, effectiveCwd);
         if (!file) {
             missing.push(raw.file);
             continue;
@@ -96,7 +99,7 @@ export async function annotate(
     if (!result.ok) return withDeliveryNotes(result, `porthole: could not annotate - ${explain(result)}`);
 
     const where = entries
-        .map((e) => `${short(e.file, cwd)}:${e.startLine}${e.endLine !== e.startLine ? `-${e.endLine}` : ""}`)
+        .map((e) => `${short(e.file, effectiveCwd)}:${e.startLine}${e.endLine !== e.startLine ? `-${e.endLine}` : ""}`)
         .join(", ");
 
     return withDeliveryNotes(result,
@@ -106,10 +109,11 @@ export async function annotate(
 }
 
 export async function clearAnnotations(sessionSource = null) {
+    const cwd = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "annotate-clear",
         null,
-        companionOptions(process.cwd(), sessionSource),
+        companionOptions(cwd, sessionSource),
     );
     return withDeliveryNotes(result, result.ok
         ? "porthole: cleared all annotations."
@@ -117,7 +121,7 @@ export async function clearAnnotations(sessionSource = null) {
 }
 
 /** Parses "file:10-20", "file:10:3", "file:10" or a bare symbol name. */
-export function parseTarget(raw) {
+export function parseTarget(raw, cwd = process.cwd()) {
     const value = String(raw || "").trim();
     if (!value) return null;
 
@@ -141,8 +145,9 @@ export function parseTarget(raw) {
         };
     }
 
+    const resolvedCwd = normalizeCwd(cwd) || cwd;
     // A path that exists is a file; anything else is a name to look up.
-    return existsSync(value) || resolveFile(value)
+    return (isAbsolute(value) && existsSync(value)) || resolveFile(value, resolvedCwd)
         ? { kind: "file", file: value }
         : { kind: "symbol", query: value };
 }
@@ -154,22 +159,23 @@ export function parseTarget(raw) {
  * one begins and ends; a definition scan in the companion covers the case where
  * the language server has not warmed up.
  */
-export async function goto(session, raw, message, cwd = process.cwd()) {
-    const target = parseTarget(raw);
+export async function goto(session, raw, message, cwd = null) {
+    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(session));
+    const target = parseTarget(raw, effectiveCwd);
     if (!target) {
         return "porthole: usage - /goto <file>[:line[:col]], <file>:<start>-<end>, or a symbol name";
     }
 
-    if (target.kind === "symbol") return gotoSymbol(session, target.query, message, cwd);
+    if (target.kind === "symbol") return gotoSymbol(session, target.query, message, effectiveCwd);
 
-    const file = resolveFile(target.file, cwd);
+    const file = resolveFile(target.file, effectiveCwd);
     if (!file) return `porthole: file not found - ${target.file}`;
 
     if (target.kind === "range") {
         if (message) {
             return annotate(
                 {
-                    title: `porthole: ${short(file, cwd)}`,
+                    title: `porthole: ${short(file, effectiveCwd)}`,
                     annotations: [
                         {
                             file,
@@ -179,7 +185,7 @@ export async function goto(session, raw, message, cwd = process.cwd()) {
                         },
                     ],
                 },
-                cwd,
+                effectiveCwd,
                 session,
             );
         }
@@ -190,15 +196,15 @@ export async function goto(session, raw, message, cwd = process.cwd()) {
             companionOptions(dirname(file), session),
         );
         if (result.ok) {
-            return withDeliveryNotes(result, `porthole: highlighted ${short(file, cwd)} lines ${result.startLine}-${result.endLine}.`);
+            return withDeliveryNotes(result, `porthole: highlighted ${short(file, effectiveCwd)} lines ${result.startLine}-${result.endLine}.`);
         }
 
         if (!canUseUntargetedFallback(result, session)) {
             return withDeliveryNotes(result, `porthole: could not open the requested session window.\n  ${explain(result)}`);
         }
-        openAtLine(session, file, target.startLine, cwd);
+        openAtLine(session, file, target.startLine, effectiveCwd);
         return (
-            `porthole: opened ${short(file, cwd)} at line ${target.startLine}, without the range selection.\n` +
+            `porthole: opened ${short(file, effectiveCwd)} at line ${target.startLine}, without the range selection.\n` +
             `  ${explain(result)}`
         );
     }
@@ -217,14 +223,14 @@ export async function goto(session, raw, message, cwd = process.cwd()) {
         companionOptions(dirname(file), session),
     );
     if (revealed.ok) {
-        return withDeliveryNotes(revealed, `porthole: opened ${short(file, cwd)}${position}.`);
+        return withDeliveryNotes(revealed, `porthole: opened ${short(file, effectiveCwd)}${position}.`);
     }
     if (!canUseUntargetedFallback(revealed, session)) {
         return withDeliveryNotes(revealed, `porthole: could not open the requested session window.\n  ${explain(revealed)}`);
     }
-    openAtLine(session, file, target.kind === "point" ? target.startLine : null, cwd, position);
-    return withDeliveryNotes(result,
-        `porthole: opened ${short(file, cwd)}${position}, but could not confirm the target window.\n` +
+    openAtLine(session, file, target.kind === "point" ? target.startLine : null, effectiveCwd, position);
+    return withDeliveryNotes(revealed,
+        `porthole: opened ${short(file, effectiveCwd)}${position}, but could not confirm the target window.\n` +
         `  ${explain(revealed)}`
     );
 }
@@ -352,7 +358,7 @@ export function tools(getSession) {
                 },
                 required: ["annotations"],
             },
-            handler: async (args) => annotate(args, process.cwd(), getSession),
+            handler: async (args) => annotate(args, undefined, getSession),
         },
         {
             name: "porthole_goto",

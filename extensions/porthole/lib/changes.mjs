@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runCommand } from "./command.mjs";
+import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
 
 export const CHANGE_LIMITS = Object.freeze({
     totalMs: 10_000,
@@ -186,7 +187,7 @@ function context(deps) {
     const now = deps.now || (() => performance.now());
     const deadline = now() + limits.totalMs;
     const ctx = {
-        root: resolve(deps.cwd || process.cwd()),
+        root: resolve(normalizeCwd(deps.cwd) || normalizeCwd(process.cwd()) || process.cwd()),
         limits,
         files: deps.fs || { lstat, open },
         remaining: () => Math.max(0, deadline - now()),
@@ -428,7 +429,8 @@ export async function collectChanges(args = {}, deps = {}) {
         if (/not a git repository/i.test(root.stderr)) throw new EvidenceError("not-repository", "not a git repository, so there is nothing to compare");
         commandFailure(root, "Could not locate the repository");
     }
-    ctx.root = resolve(root.stdout.trim());
+    const rawRoot = root.stdout.trim();
+    ctx.root = resolve(normalizeCwd(rawRoot) || rawRoot);
     const head = await commit(ctx, "HEAD");
     const selected = args.pr !== undefined ? await pullRequest(args, ctx, head) : await comparison(args, ctx, head);
     const warnings = [];
@@ -614,7 +616,8 @@ export async function resolveComparison(input, deps = {}) {
         if (!root.ok) {
             return { unavailable: /not a git repository/i.test(root.stderr) ? "not a git repository" : `could not locate the repository (${root.reason})` };
         }
-        ctx.root = resolve(root.stdout.trim());
+        const rawRoot = root.stdout.trim();
+        ctx.root = resolve(normalizeCwd(rawRoot) || rawRoot);
         const head = await commit(ctx, "HEAD");
         const notes = [];
         let selected;
@@ -703,8 +706,11 @@ export function formatChanges(model) {
         : `porthole: the ${files.length}-file inventory exceeds the model-output budget. No complete inventory is shown; inspect Git directly.`;
 }
 
-export async function changes(args = {}, _getSession = null, deps = {}) {
-    try { return formatChanges(await collectChanges(args, deps)); }
+export async function changes(args = {}, getSession = null, deps = {}) {
+    const effectiveDeps = deps.cwd
+        ? deps
+        : { ...deps, cwd: await resolveSessionCwd(getSession) };
+    try { return formatChanges(await collectChanges(args, effectiveDeps)); }
     catch (error) {
         if (!(error instanceof EvidenceError)) throw error;
         return `porthole: ${error.message}${error.message.endsWith(".") ? "" : "."}`;
