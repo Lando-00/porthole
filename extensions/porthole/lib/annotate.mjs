@@ -27,10 +27,11 @@ const SEVERITIES = ["info", "warn", "error", "note"];
  */
 export function resolveFile(file, cwd = process.cwd()) {
     if (!file) return null;
-    if (isAbsolute(file) && existsSync(file)) return file;
+    const cleanFile = normalizeCwd(file) || file;
+    if (isAbsolute(cleanFile) && existsSync(cleanFile)) return cleanFile;
     const baseCwd = normalizeCwd(cwd) || cwd;
     for (const base of [projectRoot(baseCwd), baseCwd]) {
-        const candidate = join(base, file);
+        const candidate = join(base, cleanFile);
         if (existsSync(candidate)) return resolve(candidate);
     }
     return null;
@@ -147,7 +148,7 @@ export function parseTarget(raw, cwd = process.cwd()) {
 
     const resolvedCwd = normalizeCwd(cwd) || cwd;
     // A path that exists is a file; anything else is a name to look up.
-    return (isAbsolute(value) && existsSync(value)) || resolveFile(value, resolvedCwd)
+    return resolveFile(value, resolvedCwd)
         ? { kind: "file", file: value }
         : { kind: "symbol", query: value };
 }

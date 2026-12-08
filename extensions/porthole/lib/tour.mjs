@@ -87,7 +87,7 @@ export async function tour(args = {}, getSession = null, deps = {}) {
         }
         if (resolved.unavailable) {
             comparisonNote = `\nNo Recorded comparison: ${resolved.unavailable}. Step diffs are unavailable for this Tour.`;
-        } else if (!sourceRepo || !sameDirectory(resolved.root, sourceRepo)) {
+        } else if (!sourceRepo || !samePath(resolved.root, sourceRepo)) {
             comparisonNote = "\nNo Recorded comparison: the comparison's repository is not this Tour's repository.";
         } else {
             const { kind, label, base, target, renames, renamesComplete, notes } = resolved;
@@ -173,10 +173,6 @@ export function describeComparison(comparison) {
     if (!comparison) return "none";
     const to = comparison.kind === "live" ? "saved files" : shortOid(comparison.target);
     return `${comparison.label} (${shortOid(comparison.base)} -> ${to})`;
-}
-
-function sameDirectory(left, right) {
-    return samePath(left, right);
 }
 
 // --- listing ----------------------------------------------------------------

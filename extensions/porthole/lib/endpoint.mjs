@@ -69,7 +69,7 @@ export function describe(session, ctx = null, extra = {}) {
     return {
         endpointId: ENDPOINT_ID,
         sessionId: resolveSessionId(session, ctx) || cached.sessionId,
-        sessionName: cached.sessionName,
+        sessionName: extra.sessionName ?? cached.sessionName,
         protocolLevel: CLI_PROTOCOL_LEVEL,
         capabilities: [...CLI_CAPABILITIES],
         requiredCompanionCapabilities: [...REQUIRED_COMPANION_CAPABILITIES],

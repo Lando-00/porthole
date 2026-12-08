@@ -133,8 +133,8 @@ async function handleVsDiff(session, ctx) {
 
     // Two explicit paths: diff them directly, no git involved.
     const parts = raw.split(/\s+/).filter(Boolean);
-    const resolvedParts = parts.map((p) => resolve(cwd, p));
-    if (parts.length === 2 && resolvedParts.every((p) => existsSync(p))) {
+    const resolvedParts = parts.length === 2 ? parts.map((p) => resolve(cwd, p)) : [];
+    if (resolvedParts.length === 2 && resolvedParts.every((p) => existsSync(p))) {
         const target = resolveEditorTarget(dirname(resolvedParts[0]));
         if (!target) {
             await session.log("porthole: no editor found on PATH.");

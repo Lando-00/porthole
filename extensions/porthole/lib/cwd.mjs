@@ -11,7 +11,8 @@ import { copilotHome } from "./config.mjs";
 import { currentSession } from "./target.mjs";
 
 const DEFAULT_RPC_TIMEOUT_MS = 500;
-const WIN_ABS_PATTERN = /^[a-z]:(?:[\\/]|$)|^\\\\/i;
+const WIN_ABS_PATTERN = /^[a-z]:[\\/]|^\\\\/i;
+const UNC_PATH_PATTERN = /^\\\\/;
 
 let watchedBySession = new WeakMap();
 
@@ -30,7 +31,7 @@ export function normalizeCwd(value) {
     if (uncMatch) {
         stripped = `\\\\${uncMatch[1]}`;
     } else {
-        const driveMatch = /^(?:\\\\\?\\|\/\/\?\/)([a-z]:(?:[\\/].*)?)$/i.exec(stripped);
+        const driveMatch = /^(?:\\\\\?\\|\/\/\?\/)([a-z]:[\\/].*)$/i.exec(stripped);
         if (driveMatch) stripped = driveMatch[1];
     }
 
@@ -48,12 +49,14 @@ export function normalizeCwd(value) {
 }
 
 /**
- * Resolves a path to its canonical on-disk form when it exists, falling back to
- * `normalizeCwd` when it does not.
+ * Resolves a local path to its canonical on-disk form when it exists, falling
+ * back to `normalizeCwd` when it does not. Skips `realpathSync` on UNC paths
+ * so unreachable network shares never stall synchronously on Windows.
  */
 export function canonicalPath(value) {
     const normalized = normalizeCwd(value);
     if (!normalized) return null;
+    if (UNC_PATH_PATTERN.test(normalized)) return normalized;
     try {
         return normalizeCwd(realpathSync.native(normalized)) || normalized;
     } catch {
@@ -61,20 +64,28 @@ export function canonicalPath(value) {
     }
 }
 
-/**
- * Compares two paths after normalization and canonicalization.
- * Case-insensitive on Windows paths, exact on POSIX paths.
- */
-export function samePath(left, right) {
-    const a = canonicalPath(left);
-    const b = canonicalPath(right);
-    if (!a || !b) return false;
-
+function pathsEqual(a, b) {
     const caseInsensitive =
         process.platform === "win32" ||
         WIN_ABS_PATTERN.test(a) ||
         WIN_ABS_PATTERN.test(b);
     return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * Compares two paths after normalization and canonicalization.
+ * Case-insensitive on Windows paths, exact on POSIX paths.
+ */
+export function samePath(left, right) {
+    const normA = normalizeCwd(left);
+    const normB = normalizeCwd(right);
+    if (!normA || !normB) return false;
+    if (pathsEqual(normA, normB)) return true;
+
+    const a = canonicalPath(normA);
+    const b = canonicalPath(normB);
+    if (!a || !b) return false;
+    return pathsEqual(a, b);
 }
 
 function unquoteYamlScalar(raw) {
