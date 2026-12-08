@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,6 +17,7 @@ import {
 } from "../extensions/porthole/lib/cwd.mjs";
 import { isGitRepo, projectRoot } from "../extensions/porthole/lib/git.mjs";
 import * as endpoint from "../extensions/porthole/lib/endpoint.mjs";
+import { describePlan, openSession, planOpenSession } from "../extensions/porthole/lib/opensession.mjs";
 
 function makeTempDir(prefix) {
     return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -321,5 +322,122 @@ test("git.mjs projectRoot and isGitRepo handle Windows verbatim paths cleanly", 
         assert.equal(samePath(projectRoot(input), repo), true);
     } finally {
         rmSync(repo, { recursive: true, force: true });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// opensession.mjs (D10): live CWD + repo-mismatch note on existing-window
+// ---------------------------------------------------------------------------
+
+function writeCompanionHeartbeat(copilotHomeDir, { windowId, sessionId, sessionFolder, workspaceFolders }) {
+    const dir = join(copilotHomeDir, "porthole");
+    mkdirSync(dir, { recursive: true });
+    const now = new Date().toISOString();
+    writeFileSync(
+        join(dir, `companion-${windowId}.json`),
+        JSON.stringify({
+            windowId,
+            pid: process.pid,
+            appName: "VS Code",
+            uriScheme: "vscode",
+            sessionId,
+            sessionFolder,
+            workspaceFolders,
+            copilotHome: copilotHomeDir,
+            startedAt: now,
+            updatedAt: now,
+        }),
+        "utf8",
+    );
+}
+
+test("opensession /cops auto keeps existing-window and appends mismatch note after /cd to second repo", async () => {
+    const fakeHome = makeTempDir("porthole-cops-home-");
+    const repoA = makeGitRepo("porthole-cops-repoA-");
+    const repoB = makeGitRepo("porthole-cops-repoB-");
+    const sessionId = "sess-cops-mismatch";
+    const sessionDir = join(fakeHome, "session-state", sessionId);
+    const prevHome = process.env.COPILOT_HOME;
+    process.env.COPILOT_HOME = fakeHome;
+
+    try {
+        mkdirSync(sessionDir, { recursive: true });
+        writeCompanionHeartbeat(fakeHome, {
+            windowId: "win-1",
+            sessionId,
+            sessionFolder: sessionDir,
+            workspaceFolders: [repoA, sessionDir],
+        });
+
+        let liveCwd = repoB;
+        const session = createFakeSession({
+            workspacePath: sessionDir,
+            rpc: {
+                metadata: {
+                    async snapshot() {
+                        return { workingDirectory: liveCwd };
+                    },
+                },
+            },
+        });
+
+        // Live CWD is repoB, while existing window only has repoA open
+        const output = await openSession(session, { sessionId }, { mode: "auto", revealPlan: false });
+        assert.match(output, /already has its own VS Code window/);
+        assert.match(output, /porthole_open_session/);
+        assert.match(output, /mode.*"new"/);
+        assert.equal(output.includes(repoB), true);
+
+        // Dry-run describePlan also reports the mismatch when planned for repoB
+        const dryPlan = planOpenSession(session, { sessionId }, { mode: "auto", revealPlan: false, cwd: repoB });
+        assert.equal(dryPlan.action, "existing-window");
+        assert.equal(dryPlan.projectMismatch, true);
+        const dryText = describePlan(dryPlan);
+        assert.match(dryText, /porthole_open_session/);
+        assert.match(dryText, /mode.*"new"/);
+
+        // When live CWD matches repoA (even with verbatim/case/slash variation), no mismatch note
+        liveCwd = process.platform === "win32" ? `\\\\?\\${repoA.toUpperCase()}\\` : `${repoA}/`;
+        const matchOutput = await openSession(session, { sessionId }, { mode: "auto", revealPlan: false });
+        assert.match(matchOutput, /already has its own VS Code window/);
+        assert.doesNotMatch(matchOutput, /porthole_open_session/);
+
+        const matchPlan = planOpenSession(session, { sessionId }, { mode: "auto", revealPlan: false, cwd: liveCwd });
+        assert.equal(matchPlan.projectMismatch, false);
+        assert.doesNotMatch(describePlan(matchPlan), /porthole_open_session/);
+    } finally {
+        if (prevHome === undefined) delete process.env.COPILOT_HOME;
+        else process.env.COPILOT_HOME = prevHome;
+        rmSync(fakeHome, { recursive: true, force: true });
+        rmSync(repoA, { recursive: true, force: true });
+        rmSync(repoB, { recursive: true, force: true });
+    }
+});
+
+test("planOpenSession resolves live CWD from workspace.yaml while honoring explicit options.cwd override", () => {
+    const fakeHome = makeTempDir("porthole-cops-plan-home-");
+    const repoA = makeGitRepo("porthole-cops-planA-");
+    const repoB = makeGitRepo("porthole-cops-planB-");
+    const sessionId = "sess-cops-plan";
+    const sessionDir = join(fakeHome, "session-state", sessionId);
+    const prevHome = process.env.COPILOT_HOME;
+    process.env.COPILOT_HOME = fakeHome;
+
+    try {
+        mkdirSync(sessionDir, { recursive: true });
+        writeFileSync(join(sessionDir, "workspace.yaml"), `cwd: ${JSON.stringify(repoA)}\n`, "utf8");
+        const session = createFakeSession({ workspacePath: sessionDir });
+
+        const fromYaml = planOpenSession(session, { sessionId }, { mode: "auto", revealPlan: false });
+        assert.equal(samePath(fromYaml.projectRoot, repoA), true);
+
+        const overridden = planOpenSession(session, { sessionId }, { mode: "auto", revealPlan: false, cwd: repoB });
+        assert.equal(samePath(overridden.projectRoot, repoB), true);
+    } finally {
+        if (prevHome === undefined) delete process.env.COPILOT_HOME;
+        else process.env.COPILOT_HOME = prevHome;
+        rmSync(fakeHome, { recursive: true, force: true });
+        rmSync(repoA, { recursive: true, force: true });
+        rmSync(repoB, { recursive: true, force: true });
     }
 });

@@ -16,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 
 import { callCompanion, findCompanions } from "./companion.mjs";
 import { config, copilotHome } from "./config.mjs";
+import { normalizeCwd, resolveSessionCwd, resolveSessionCwdSync, samePath } from "./cwd.mjs";
 import { launchEditor, resolveEditorTarget } from "./editor.mjs";
 import { projectRoot } from "./git.mjs";
 import { classifyOwnership } from "./ownership.mjs";
@@ -294,7 +295,7 @@ export function planOpenSession(session, ctx, options = {}) {
     const revealPlanRequested = options.revealPlan !== false;
     const mode = options.mode || "auto";
 
-    const cwd = process.cwd();
+    const cwd = normalizeCwd(options.cwd) || resolveSessionCwdSync(session, { ctx });
     const root = projectRoot(cwd);
     const projectName = basename(root);
     const sessionId = resolveSessionId(session, ctx);
@@ -357,7 +358,11 @@ export function planOpenSession(session, ctx, options = {}) {
     }
 
     if (windowChoice.action === "existing-window") {
+        const workspaceFolders = windowChoice.companion.workspaceFolders || [];
         plan.action = "existing-window";
+        plan.projectMismatch = Boolean(
+            root && !workspaceFolders.some((folder) => samePath(folder, root)),
+        );
         plan.workspaceFile = null;
         plan.addFolder = null;
         plan.folders = null;
@@ -497,6 +502,13 @@ export function describePlan(plan) {
             }`,
         );
 
+        if (plan.action === "existing-window" && plan.projectMismatch) {
+            lines.push(
+                `  note      this window does not have ${plan.projectRoot} open; ` +
+                    'call porthole_open_session with mode "new" to open a second window for it',
+            );
+        }
+
         if (plan.revealPlanRequested && !plan.revealPlan) {
             lines.push("  plan.md   would not be revealed - there is none to reveal");
         } else if (!plan.revealPlanRequested) {
@@ -565,7 +577,8 @@ async function revealPlanFile(session, plan) {
  * both the slash command and the tool.
  */
 export async function openSession(session, ctx, options = {}) {
-    const plan = planOpenSession(session, ctx, options);
+    const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session, { ctx }));
+    const plan = planOpenSession(session, ctx, { ...options, cwd });
 
     if (options.dryRun) return describePlan(plan);
     if (!plan.ok) return `porthole: ${plan.error}`;
@@ -573,9 +586,13 @@ export async function openSession(session, ctx, options = {}) {
     if (plan.action === "existing-window") {
         let planNote = "";
         if (plan.revealPlan) planNote = `\n  ${await revealPlanFile(session, plan)}`;
+        const mismatchNote = plan.projectMismatch
+            ? "\n  note: that window does not have this repository open; " +
+              'call porthole_open_session with mode "new" to open a second window for it.'
+            : "";
         return (
             "porthole: this Copilot session already has its own VS Code window.\n" +
-            `  project: ${plan.projectRoot}\n  session: ${plan.sessionFolder}${planNote}`
+            `  project: ${plan.projectRoot}\n  session: ${plan.sessionFolder}${planNote}${mismatchNote}`
         );
     }
 
@@ -721,9 +738,10 @@ export function windows() {
 }
 
 export async function focusWindow(options = {}, session = null) {
+    const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session));
     const sessionPath = resolveSessionPath(session, null);
     const result = await callCompanion("focus", null, {
-        contextPath: process.cwd(),
+        contextPath: cwd,
         sessionId: resolveSessionId(session, null),
         sessionPath,
         windowId: options.windowId || null,
