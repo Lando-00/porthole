@@ -21,10 +21,15 @@ Health is explicit: **Unbound**, **Connected**, **Disconnected**, or
 **Incompatible**. An incompatible window names the missing capability and
 whether the CLI plugin or companion needs updating.
 
-A Disconnected Window keeps its Session Binding so resuming the exact Copilot
-session reconnects safely. When a task is finished, use **porthole: Clear
-session binding** in that window (or its Session-view button) to release it.
-Confirmation names the session; Tours and Saved Reviews remain on disk.
+A Disconnected window keeps its Session binding so resuming the exact Copilot
+session reconnects safely. On Copilot CLI `1.0.116+`, the CLI extension
+activates on demand on the first Porthole command or tool call, so run
+`/porthole` or `/cops` in a resumed Copilot session to wake the bridge. While a
+bound Copilot session is running with a dormant CLI extension, the Porthole
+window stays Disconnected and the Companion status bar tooltip shows how to wake
+it. When a task is finished, use **porthole: Clear session binding** in that
+window (or its Session-view button) to release it. Confirmation names the
+session; Tours and Saved Reviews remain on disk.
 
 ## What you would use it for
 
@@ -242,6 +247,14 @@ prompt.
 
 It waits for the session to confirm receipt, so it never claims to have sent
 something that did not arrive.
+
+In a bound Porthole window, Send routes only to live CLI endpoints matching that
+window's bound Copilot session and fails closed when none is active, so code is
+never sent to an unrelated session. If the bound Copilot session is running but
+its CLI extension is dormant (Copilot CLI `1.0.116+`), the warning tells you to
+run `/porthole` or `/cops` in that session to wake the bridge. In an Unbound
+window, Send uses the sole live CLI endpoint automatically or asks you to pick
+when several are running.
 
 **porthole: Send selection with history to Copilot** adds the lines' last
 changes — commit, summary, author and date per group, uncommitted lines
@@ -476,7 +489,12 @@ Each side publishes a presence file — `companion-<pid>.json` and
 `cli-<endpointId>.json` — so either can find the other, and prune it, without
 paying for `code --list-extensions`. Editor windows are addressed by `windowId`;
 CLI processes are addressed by `endpointId`. Session ids remain routing metadata
-because a resumed session can have two live CLI processes sharing one id.
+because a resumed session can have two live CLI processes sharing one id. On
+Copilot CLI `1.0.116+`, the CLI extension starts dormant on demand. It publishes
+`cli-<endpointId>.json` and starts listening on its outbox after the first
+Porthole command or tool call, such as `/porthole` or `/cops`. Bound Porthole
+windows route Send only to live CLI endpoints matching their Session binding and
+never fall back to unrelated sessions.
 
 Two details worth knowing, both found the hard way:
 
