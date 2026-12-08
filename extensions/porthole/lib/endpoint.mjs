@@ -24,11 +24,13 @@ import {
     CLI_PROTOCOL_LEVEL,
     REQUIRED_COMPANION_CAPABILITIES,
 } from "./capabilities.mjs";
+import { normalizeCwd, resolveSessionCwdSync } from "./cwd.mjs";
+import { projectRoot } from "./git.mjs";
 
 const ENDPOINT_ID = randomBytes(8).toString("hex");
 const STARTED_AT = new Date().toISOString();
 
-let cached = { sessionId: null, sessionName: null, cwd: process.cwd(), projectRoot: null };
+let cached = { sessionId: null, sessionName: null };
 let version = "0.0.0";
 let registered = false;
 
@@ -62,7 +64,8 @@ function resolveSessionId(session, ctx) {
  *
  * Used by the doctor, which should report on the world rather than change it.
  */
-export function describe(session, ctx = null) {
+export function describe(session, ctx = null, extra = {}) {
+    const cwd = normalizeCwd(extra.cwd) || resolveSessionCwdSync(session, { ctx });
     return {
         endpointId: ENDPOINT_ID,
         sessionId: resolveSessionId(session, ctx) || cached.sessionId,
@@ -71,8 +74,8 @@ export function describe(session, ctx = null) {
         capabilities: [...CLI_CAPABILITIES],
         requiredCompanionCapabilities: [...REQUIRED_COMPANION_CAPABILITIES],
         pid: process.pid,
-        cwd: process.cwd(),
-        projectRoot: cached.projectRoot,
+        cwd,
+        projectRoot: projectRoot(cwd),
         tmpdir: tmpdir(),
         copilotHome: copilotHome(),
         version,
@@ -92,11 +95,9 @@ export function touch(session, ctx = null, extra = {}) {
     cached = {
         sessionId,
         sessionName: extra.sessionName ?? cached.sessionName,
-        cwd: process.cwd(),
-        projectRoot: extra.projectRoot ?? cached.projectRoot,
     };
 
-    const record = describe(session, ctx);
+    const record = describe(session, ctx, extra);
 
     try {
         mkdirSync(portholeHome(), { recursive: true, mode: 0o700 });
