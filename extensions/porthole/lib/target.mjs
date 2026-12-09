@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { copilotHome } from "./config.mjs";
 import { sessionIdentity } from "./ownership.mjs";
@@ -8,27 +8,24 @@ export function currentSession(source) {
     return typeof source === "function" ? source() : source || null;
 }
 
+function workspaceFolderId(workspacePath) {
+    return typeof workspacePath === "string" && workspacePath
+        ? sessionIdentity({ sessionPath: workspacePath }).sessionId
+        : null;
+}
+
 export function resolveSessionId(source, ctx = null) {
     if (typeof ctx?.sessionId === "string" && ctx.sessionId) return ctx.sessionId;
     const session = currentSession(source);
     if (typeof session?.sessionId === "string" && session.sessionId) return session.sessionId;
-    const dir = session?.workspacePath;
-    if (typeof dir === "string" && dir) return basename(dir);
-    return null;
+    return workspaceFolderId(session?.workspacePath);
 }
 
 export function hasSessionIdentityConflict(source, ctx = null) {
     const session = currentSession(source);
-    const rawWorkspacePath =
-        typeof session?.workspacePath === "string" && session.workspacePath
-            ? session.workspacePath
-            : null;
+    const folderId = workspaceFolderId(session?.workspacePath);
     const id = resolveSessionId(session, ctx);
-    return Boolean(
-        rawWorkspacePath &&
-            id &&
-            basename(rawWorkspacePath).toLowerCase() !== id.toLowerCase(),
-    );
+    return Boolean(folderId && id && folderId.toLowerCase() !== id.toLowerCase());
 }
 
 export function sessionPath(source, ctx = null) {

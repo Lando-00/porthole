@@ -30,6 +30,7 @@ import * as previewMod from "../extensions/porthole/lib/preview.mjs";
 import * as endpoint from "../extensions/porthole/lib/endpoint.mjs";
 import {
     companionOptions,
+    hasSessionIdentityConflict,
     resolveSessionId,
     sessionPath,
     sessionWithContext,
@@ -448,6 +449,26 @@ test("tool-first dormant wakes resolve sessionId and sessionPath without workspa
         assert.equal(resolveSessionId(sessionOnlyId), id);
         assert.equal(resolveSessionId(() => sessionOnlyId), id);
         assert.equal(resolveSessionId({}, { sessionId: "inv-id" }), "inv-id");
+
+        const winPath = `C:\\Users\\test\\.copilot\\session-state\\${id}`;
+        const posixPath = `/home/test/.copilot/session-state/${id}`;
+        assert.equal(resolveSessionId({ workspacePath: winPath }), id);
+        assert.equal(resolveSessionId({ workspacePath: `${winPath}\\` }), id);
+        assert.equal(resolveSessionId({ workspacePath: posixPath }), id);
+        assert.equal(resolveSessionId({ workspacePath: `${posixPath}/` }), id);
+        assert.equal(hasSessionIdentityConflict({ workspacePath: winPath }, { sessionId: id }), false);
+        assert.equal(hasSessionIdentityConflict({ workspacePath: posixPath }, { sessionId: id }), false);
+        assert.equal(
+            hasSessionIdentityConflict({ workspacePath: winPath }, { sessionId: "other-session" }),
+            true,
+        );
+        assert.equal(
+            hasSessionIdentityConflict({ workspacePath: posixPath }, { sessionId: "other-session" }),
+            true,
+        );
+        assert.equal(companionOptions(tempDir, () => ({ workspacePath: winPath })).sessionId, id);
+        assert.equal(companionOptions(tempDir, () => ({ workspacePath: posixPath })).sessionId, id);
+
         assert.equal(sessionPath(sessionOnlyId), stateDir);
         assert.equal(sessionPath({ sessionId: "missing-dir-session" }), null);
 
