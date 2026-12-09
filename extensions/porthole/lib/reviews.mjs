@@ -15,6 +15,7 @@ import { callCompanion, explain } from "./companion.mjs";
 import { resolveSessionCwd } from "./cwd.mjs";
 import { ensureCompanion } from "./ensure.mjs";
 import { copilotHome } from "./config.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { companionOptions, sessionPath } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -242,85 +243,14 @@ async function importSavedReview(args = {}, getSession = null) {
     return withDeliveryNotes(result, `porthole: imported '${args.sourceSlug}' as '${result.result.slug}' into this Copilot session.`);
 }
 
+export function toolHandlers(getSession = null) {
+    return {
+        porthole_review: async (args) => review(args, getSession),
+        porthole_review_discover: async (args) => discoverReviews(args, getSession),
+        porthole_review_import: async (args) => importSavedReview(args, getSession),
+    };
+}
+
 export function tools(getSession = null) {
-    return [
-        {
-            name: "porthole_review",
-            description:
-                "Save the findings currently marked in the user's VS Code window as a named " +
-                "review, list this session's reviews, load one back, or delete one. Use 'save' after " +
-                "walking through problems you found, so the work is not lost when the session " +
-                "ends. Other sessions are available only through porthole_review_discover and " +
-                "porthole_review_import. Loading " +
-                "reports which findings still apply, because code moves and changes; discuss " +
-                "them with the user and create todos for the ones worth acting on. Requires " +
-                "the porthole companion VS Code extension to save.",
-            parameters: {
-                type: "object",
-                properties: {
-                    action: {
-                        type: "string",
-                        enum: ["list", "save", "load", "delete"],
-                        description: "What to do. Defaults to 'list'.",
-                    },
-                    slug: {
-                        type: "string",
-                        description:
-                            "Short name for the review, e.g. 'launch-path-audit'. Required to load.",
-                    },
-                    title: {
-                        type: "string",
-                        description: "Human-readable title, used when saving.",
-                    },
-                    repo: {
-                        type: "string",
-                        description: "Filter the list to one repository path.",
-                    },
-                    limit: { type: "integer", description: "Maximum reviews to list." },
-                    openIfClosed: {
-                        type: "boolean",
-                        description:
-                            "When loading, open an editor window if none is running. Default " +
-                            "false. Only set this when the user has explicitly asked to be " +
-                            "shown the review - it takes over their screen.",
-                    },
-                },
-            },
-            handler: async (args) => review(args, getSession),
-        },
-        {
-            name: "porthole_review_discover",
-            description:
-                "Search Saved Reviews owned by other Copilot sessions without loading them. " +
-                "Results are read-only and include source session, repository, branch, dates " +
-                "and finding count.",
-            parameters: {
-                type: "object",
-                properties: {
-                    repo: { type: "string" },
-                    sourceSessionId: { type: "string" },
-                    limit: { type: "integer" },
-                },
-            },
-            handler: async (args) => discoverReviews(args, getSession),
-        },
-        {
-            name: "porthole_review_import",
-            description:
-                "Import a discovered Saved Review as an independent current-session copy with " +
-                "provenance. Collisions derive a safe slug unless replacement is explicitly " +
-                "requested and confirmed in VS Code.",
-            parameters: {
-                type: "object",
-                properties: {
-                    sourceSessionId: { type: "string" },
-                    sourceSlug: { type: "string" },
-                    targetSlug: { type: "string" },
-                    replace: { type: "boolean" },
-                },
-                required: ["sourceSessionId", "sourceSlug"],
-            },
-            handler: async (args) => importSavedReview(args, getSession),
-        },
-    ];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }

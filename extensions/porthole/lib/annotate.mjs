@@ -16,6 +16,7 @@ import { config } from "./config.mjs";
 import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
 import { launchEditor, resolveEditorTarget } from "./editor.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { companionOptions } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -286,107 +287,13 @@ function short(file, cwd) {
         : value;
 }
 
-// ---------------------------------------------------------------------------
-// Tool definitions
-// ---------------------------------------------------------------------------
+export function toolHandlers(getSession) {
+    return {
+        porthole_annotate: async (args) => annotate(args, undefined, getSession),
+        porthole_goto: async (args) => goto(getSession(), args.target, args.message),
+    };
+}
 
-/**
- * The descriptions are the whole interface for the model, so they say when to
- * use each tool rather than only what it does.
- *
- * `getSession` is a getter because the session object only exists once
- * joinSession has returned, and these definitions are its argument.
- */
 export function tools(getSession) {
-    return [
-        {
-            name: "porthole_annotate",
-            description:
-                "Mark specific lines of code in the user's VS Code window with a short explanation. " +
-                "Use this whenever you are explaining, reviewing or diagnosing code the user can " +
-                "open: annotate the exact lines you are describing so they can see what you mean " +
-                "while they read your answer. Each annotation shows a coloured gutter icon and " +
-                "your message on hover. Annotations replace the previous set by default, so send " +
-                "one call per explanation with all of its ranges. Requires the porthole companion " +
-                "VS Code extension.",
-            parameters: {
-                type: "object",
-                properties: {
-                    title: {
-                        type: "string",
-                        description: "A short label for this set, e.g. 'why the launch fails'.",
-                    },
-                    clearExisting: {
-                        type: "boolean",
-                        description:
-                            "Replace the current annotations (default true). Pass false to add to them.",
-                    },
-                    focus: {
-                        type: "integer",
-                        description: "Index of the annotation to scroll to. Defaults to the first.",
-                    },
-                    annotations: {
-                        type: "array",
-                        description: "The ranges to mark.",
-                        items: {
-                            type: "object",
-                            properties: {
-                                file: {
-                                    type: "string",
-                                    description:
-                                        "Path to the file, absolute or relative to the repository root.",
-                                },
-                                startLine: { type: "integer", description: "1-based first line." },
-                                endLine: {
-                                    type: "integer",
-                                    description: "1-based last line. Defaults to startLine.",
-                                },
-                                severity: {
-                                    type: "string",
-                                    enum: SEVERITIES,
-                                    description:
-                                        "info for explanation, warn for a risk, error for a bug, note for an aside.",
-                                },
-                                message: {
-                                    type: "string",
-                                    description:
-                                        "What you want to say about these lines. Markdown is supported.",
-                                },
-                            },
-                            required: ["file", "startLine"],
-                        },
-                    },
-                },
-                required: ["annotations"],
-            },
-            handler: async (args) => annotate(args, undefined, getSession),
-        },
-        {
-            name: "porthole_goto",
-            description:
-                "Open something in the user's VS Code window: a file, a line, a line range, or a " +
-                "symbol by name (a function, class or constant - porthole selects its whole body). " +
-                "Use this when you want the user looking at a specific piece of code while you " +
-                "talk about it. Pass a message to leave an annotation on it at the same time. " +
-                "Requires the porthole companion VS Code extension for range selection and symbol " +
-                "lookup.",
-            parameters: {
-                type: "object",
-                properties: {
-                    target: {
-                        type: "string",
-                        description:
-                            "'src/app.ts', 'src/app.ts:42', 'src/app.ts:42:8', 'src/app.ts:42-90', or a symbol name such as 'handleGoto'.",
-                    },
-                    message: {
-                        type: "string",
-                        description:
-                            "Optional note to attach to the resolved range, shown on hover in the editor.",
-                    },
-                },
-                required: ["target"],
-            },
-            handler: async (args) => goto(getSession(), args.target, args.message),
-        },
-    ];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }

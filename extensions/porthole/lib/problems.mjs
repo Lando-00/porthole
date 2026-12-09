@@ -6,6 +6,7 @@
 
 import { callCompanion, explain } from "./companion.mjs";
 import { resolveSessionCwd } from "./cwd.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { companionOptions } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -68,46 +69,12 @@ export async function problems(args = {}, sessionSource = null) {
     return withDeliveryNotes(result, format(result.result, root));
 }
 
+export function toolHandlers(getSession = null) {
+    return {
+        porthole_problems: async (args) => problems(args, getSession),
+    };
+}
+
 export function tools(getSession = null) {
-    return [
-        {
-            name: "porthole_problems",
-            description:
-                "Read the errors and warnings the user's VS Code is currently reporting - the " +
-                "real output of their language servers, linters and type checker. Call this " +
-                "before guessing at compile or lint errors, after making an edit to check " +
-                "whether it built cleanly, and when the user says something is broken without " +
-                "quoting the error. It sees what their editor sees, which may include problems " +
-                "no command-line build would surface. Requires the porthole companion VS Code " +
-                "extension.",
-            parameters: {
-                type: "object",
-                properties: {
-                    scope: {
-                        type: "string",
-                        enum: ["open", "workspace", "file"],
-                        description:
-                            "'open' (default) covers the files on screen and is the most reliable, " +
-                            "because the language server has definitely analysed those. " +
-                            "'workspace' covers everything analysed so far, which in a cold " +
-                            "window may be very little. 'file' needs `file`.",
-                    },
-                    file: {
-                        type: "string",
-                        description: "Absolute path, required when scope is 'file'.",
-                    },
-                    severities: {
-                        type: "array",
-                        items: { type: "string", enum: SEVERITIES },
-                        description: "Defaults to errors and warnings only.",
-                    },
-                    limit: {
-                        type: "integer",
-                        description: "Maximum entries to return (default 100, max 500).",
-                    },
-                },
-            },
-            handler: async (args) => problems(args, getSession),
-        },
-    ];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }

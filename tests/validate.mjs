@@ -9,6 +9,23 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+    READ_ONLY_TOOLS,
+    bindCommands,
+    bindTools,
+    loadManifest,
+    mergeHandlerMaps,
+    readManifestSource,
+    validateManifest,
+} from "../extensions/porthole/lib/manifest.mjs";
+import { toolHandlers as annotateToolHandlers } from "../extensions/porthole/lib/annotate.mjs";
+import { toolHandlers as openSessionToolHandlers } from "../extensions/porthole/lib/opensession.mjs";
+import { toolHandlers as problemToolHandlers } from "../extensions/porthole/lib/problems.mjs";
+import { toolHandlers as changeToolHandlers } from "../extensions/porthole/lib/changes.mjs";
+import { toolHandlers as tourToolHandlers } from "../extensions/porthole/lib/tour.mjs";
+import { toolHandlers as reviewToolHandlers } from "../extensions/porthole/lib/reviews.mjs";
+import { toolHandlers as previewToolHandlers } from "../extensions/porthole/lib/preview.mjs";
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const failures = [];
@@ -187,14 +204,228 @@ check("every skill's name matches its directory", () => {
     return `${skills().length} skills`;
 });
 
-// Plugin skill names share one namespace with the commands the extension
-// registers, with no prefix to separate them. `/annotate` was proposed for this
-// skill and is already a porthole command - a collision that checking the CLI's
-// built-ins would not have caught, because the clash is with ourselves.
-check("no skill name collides with a porthole command", () => {
+function extractTopLevelObjectKeys(source, anchorPattern) {
+    const match = anchorPattern.exec(source);
+    if (!match) throw new Error("could not locate commandHandlers object literal in extension.mjs");
+    let i = match.index + match[0].length;
+    const len = source.length;
+    const keys = [];
+    const seen = new Set();
+    let depth = 1;
+    let expectKey = true;
+    let prevSignificant = "{";
+
+    const skipComment = () => {
+        if (source[i] === "/" && source[i + 1] === "/") {
+            i += 2;
+            while (i < len && source[i] !== "\n") i += 1;
+            return true;
+        }
+        if (source[i] === "/" && source[i + 1] === "*") {
+            i += 2;
+            while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+            i += 2;
+            return true;
+        }
+        return false;
+    };
+
+    const skipWhitespaceAndComments = () => {
+        while (i < len) {
+            if (/\s/.test(source[i])) i += 1;
+            else if (!skipComment()) break;
+        }
+    };
+
+    const readString = (quote) => {
+        let out = "";
+        i += 1;
+        while (i < len) {
+            const ch = source[i];
+            if (ch === "\\") {
+                out += source[i + 1] ?? "";
+                i += 2;
+                continue;
+            }
+            i += 1;
+            if (ch === quote) return out;
+            out += ch;
+        }
+        throw new Error("unterminated string literal in commandHandlers");
+    };
+
+    const skipRegex = () => {
+        let inClass = false;
+        i += 1;
+        while (i < len) {
+            const ch = source[i++];
+            if (ch === "\\") {
+                i += 1;
+            } else if (ch === "[") {
+                inClass = true;
+            } else if (ch === "]") {
+                inClass = false;
+            } else if (ch === "/" && !inClass) {
+                while (i < len && /[a-z]/i.test(source[i])) i += 1;
+                return;
+            }
+        }
+    };
+
+    const skipTemplate = () => {
+        i += 1;
+        while (i < len) {
+            const ch = source[i];
+            if (ch === "\\") {
+                i += 2;
+            } else if (ch === "`") {
+                i += 1;
+                return;
+            } else if (ch === "$" && source[i + 1] === "{") {
+                i += 2;
+                skipBalancedBraces();
+            } else {
+                i += 1;
+            }
+        }
+    };
+
+    const skipBalancedBraces = () => {
+        let braceDepth = 1;
+        while (i < len && braceDepth > 0) {
+            if (skipComment()) continue;
+            const ch = source[i];
+            if (ch === "'" || ch === '"') readString(ch);
+            else if (ch === "`") skipTemplate();
+            else if (ch === "{") {
+                braceDepth += 1;
+                i += 1;
+            } else if (ch === "}") {
+                braceDepth -= 1;
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+    };
+
+    while (i < len && depth > 0) {
+        skipWhitespaceAndComments();
+        if (i >= len) break;
+
+        if (depth === 1 && expectKey) {
+            if (source[i] === "}") {
+                depth = 0;
+                break;
+            }
+            let key;
+            if (source[i] === '"' || source[i] === "'") {
+                key = readString(source[i]);
+            } else {
+                const start = i;
+                while (i < len && /[A-Za-z0-9_$]/.test(source[i])) i += 1;
+                key = source.slice(start, i);
+            }
+            if (!key) throw new Error(`unexpected token in commandHandlers at offset ${i}`);
+            skipWhitespaceAndComments();
+            if (source[i] !== ":" && source[i] !== "(") {
+                throw new Error(`expected ':' after commandHandlers key '${key}'`);
+            }
+            if (seen.has(key)) {
+                throw new Error(`duplicate command handler '${key}' in extension.mjs`);
+            }
+            seen.add(key);
+            keys.push(key);
+            expectKey = false;
+            prevSignificant = source[i];
+            if (source[i] === ":") i += 1;
+            continue;
+        }
+
+        const ch = source[i];
+        if (ch === "'" || ch === '"') {
+            readString(ch);
+            prevSignificant = ch;
+        } else if (ch === "`") {
+            skipTemplate();
+            prevSignificant = ch;
+        } else if (ch === "/" && "(=:,[!&|?{;".includes(prevSignificant)) {
+            skipRegex();
+            prevSignificant = "/";
+        } else if (ch === "{" || ch === "(" || ch === "[") {
+            depth += 1;
+            prevSignificant = ch;
+            i += 1;
+        } else if (ch === "}" || ch === ")" || ch === "]") {
+            depth -= 1;
+            prevSignificant = ch;
+            i += 1;
+        } else if (ch === "," && depth === 1) {
+            expectKey = true;
+            prevSignificant = ch;
+            i += 1;
+        } else {
+            prevSignificant = ch;
+            i += 1;
+        }
+    }
+
+    if (depth !== 0) throw new Error("unterminated commandHandlers object literal in extension.mjs");
+    return keys;
+}
+
+check("dormant extension.json manifest is valid", () => {
+    const { rawBytes, manifest } = readManifestSource();
+    validateManifest(manifest, { rawBytes });
+    if (manifest.commands.length !== 10) {
+        throw new Error(`expected 10 commands in extension.json, got ${manifest.commands.length}`);
+    }
+    if (manifest.tools.length !== 17) {
+        throw new Error(`expected 17 tools in extension.json, got ${manifest.tools.length}`);
+    }
+    const idempotentCount = manifest.tools.filter((t) => t.idempotent === true).length;
+    if (idempotentCount !== READ_ONLY_TOOLS.size) {
+        throw new Error(
+            `expected ${READ_ONLY_TOOLS.size} read-only idempotent tools, got ${idempotentCount}`,
+        );
+    }
+    return `${manifest.commands.length} commands, ${manifest.tools.length} tools, ${rawBytes} bytes`;
+});
+
+check("extension.json tools match all 7 tool modules bidirectionally", () => {
+    const manifest = loadManifest();
+    const getSession = () => null;
+    const merged = mergeHandlerMaps([
+        annotateToolHandlers(getSession),
+        openSessionToolHandlers(getSession),
+        problemToolHandlers(getSession),
+        changeToolHandlers(getSession),
+        tourToolHandlers(getSession),
+        reviewToolHandlers(getSession),
+        previewToolHandlers(getSession),
+    ]);
+    const bound = bindTools(manifest, merged);
+    return `${bound.length} tools bound with zero drift`;
+});
+
+check("extension.json commands match extension.mjs commandHandlers bidirectionally", () => {
+    const manifest = loadManifest();
     const ext = readFileSync(join(ROOT, "extensions/porthole/extension.mjs"), "utf8");
-    const block = ext.slice(ext.indexOf("commands: ["), ext.indexOf("tools: ["));
-    const commands = new Set([...block.matchAll(/^\s+name: "([\w-]+)"/gm)].map((m) => m[1]));
+    if (!ext.includes("bindCommands(")) {
+        throw new Error("extension.mjs must bind commands through bindCommands(");
+    }
+    if (!ext.includes("bindTools(")) {
+        throw new Error("extension.mjs must bind tools through bindTools(");
+    }
+    const keys = extractTopLevelObjectKeys(ext, /\bconst\s+commandHandlers\s*=\s*\{/);
+    const handlerMap = Object.fromEntries(keys.map((name) => [name, () => {}]));
+    const bound = bindCommands(manifest, handlerMap);
+    return `${bound.length} commands bound with zero drift`;
+});
+
+check("no skill name collides with a porthole command", () => {
+    const manifest = loadManifest();
+    const commands = new Set(manifest.commands.map((c) => c.name));
     if (commands.size === 0) throw new Error("found no extension commands to check against");
     const clashes = skills()
         .map((s) => s.dir)
@@ -683,24 +914,25 @@ check("closing a tour is not the same as deleting it", () => {
 });
 
 check("every registered tool is documented in the README", () => {
-    // Documentation drift is invisible until someone goes looking for a tool
-    // that was never written down. The tool table is the only list a user
-    // reads, so a tool missing from it effectively does not exist.
-    const libDir = join(ROOT, "extensions/porthole/lib");
-    const names = new Set();
-    for (const entry of readdirSync(libDir)) {
-        if (!entry.endsWith(".mjs")) continue;
-        const source = readFileSync(join(libDir, entry), "utf8");
-        for (const m of source.matchAll(/name:\s*"(porthole_[a-z_]+)"/g)) names.add(m[1]);
-    }
-    if (names.size === 0) throw new Error("no tools found; the detection here has rotted");
+    const manifest = loadManifest();
+    const manifestNames = new Set(manifest.tools.map((t) => t.name));
+    if (manifestNames.size === 0) throw new Error("no tools found in extension.json");
 
     const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-    const missing = [...names].filter((name) => !readme.includes(`\`${name}\``));
+    const missing = [...manifestNames].filter((name) => !readme.includes(`\`${name}\``));
     if (missing.length) {
         throw new Error(`not in the README tool table: ${missing.join(", ")}`);
     }
-    return `${names.size} tools documented`;
+
+    const documented = new Set(
+        [...readme.matchAll(/`(porthole_[a-z0-9_]+)`/g)].map((m) => m[1]),
+    );
+    const extra = [...documented].filter((name) => !manifestNames.has(name));
+    if (extra.length) {
+        throw new Error(`documented in README but absent from extension.json: ${extra.join(", ")}`);
+    }
+
+    return `${manifestNames.size} tools documented bidirectionally`;
 });
 
 // ---------------------------------------------------------------------------
