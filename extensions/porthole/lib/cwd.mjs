@@ -16,11 +16,6 @@ const UNC_PATH_PATTERN = /^\\\\/;
 
 let watchedBySession = new WeakMap();
 
-/**
- * Strips Windows verbatim prefixes (`\\?\`, `\\?\UNC\`, `//?/`, `//?/UNC/`),
- * normalizes separators, and removes redundant trailing slashes while keeping
- * drive, UNC, and POSIX roots intact.
- */
 export function normalizeCwd(value) {
     if (typeof value !== "string") return null;
     const trimmed = value.trim();
@@ -48,14 +43,10 @@ export function normalizeCwd(value) {
     return cleaned || normalized;
 }
 
-/**
- * Resolves a local path to its canonical on-disk form when it exists, falling
- * back to `normalizeCwd` when it does not. Skips `realpathSync` on UNC paths
- * so unreachable network shares never stall synchronously on Windows.
- */
 export function canonicalPath(value) {
     const normalized = normalizeCwd(value);
     if (!normalized) return null;
+    // Skip realpathSync on UNC paths so unreachable network shares never block synchronously on Windows.
     if (UNC_PATH_PATTERN.test(normalized)) return normalized;
     try {
         return normalizeCwd(realpathSync.native(normalized)) || normalized;
@@ -64,18 +55,16 @@ export function canonicalPath(value) {
     }
 }
 
-function pathsEqual(a, b) {
-    const caseInsensitive =
-        process.platform === "win32" ||
-        WIN_ABS_PATTERN.test(a) ||
-        WIN_ABS_PATTERN.test(b);
-    return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+function isCaseInsensitivePathPair(a, b) {
+    if (WIN_ABS_PATTERN.test(a) || WIN_ABS_PATTERN.test(b)) return true;
+    if (a.startsWith("/") || b.startsWith("/")) return false;
+    return process.platform === "win32";
 }
 
-/**
- * Compares two paths after normalization and canonicalization.
- * Case-insensitive on Windows paths, exact on POSIX paths.
- */
+function pathsEqual(a, b) {
+    return isCaseInsensitivePathPair(a, b) ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 export function samePath(left, right) {
     const normA = normalizeCwd(left);
     const normB = normalizeCwd(right);
@@ -115,9 +104,6 @@ function unquoteYamlScalar(raw) {
     return unquoted;
 }
 
-/**
- * Reads `cwd` from `<sessionDir>/workspace.yaml` synchronously with zero caching.
- */
 export function readWorkspaceCwdSync(sessionOrDir, ctx = null) {
     let dir = null;
     if (typeof sessionOrDir === "string") {
@@ -209,9 +195,6 @@ export function watchSessionCwd(sessionSource, onChange = null) {
     return unsubscribe;
 }
 
-/**
- * Test helper to clear watched session state.
- */
 export function resetWatchedSessionCwd(sessionSource = null) {
     if (sessionSource) {
         const session = currentSession(sessionSource);
@@ -221,12 +204,6 @@ export function resetWatchedSessionCwd(sessionSource = null) {
     watchedBySession = new WeakMap();
 }
 
-/**
- * Synchronous live working directory resolution (tiers 3-5):
- *   3. watched `session.context_changed`
- *   4. fresh `workspace.yaml` read
- *   5. `fallbackCwd` or `process.cwd()`
- */
 export function resolveSessionCwdSync(sessionSource, options = {}) {
     const session = currentSession(sessionSource);
     const watched = session ? watchedBySession.get(session)?.cwd : null;
@@ -240,13 +217,9 @@ export function resolveSessionCwdSync(sessionSource, options = {}) {
 
 async function callRpcWithTimeout(invoke, timeoutMs) {
     let timer = null;
-    const pending = Promise.resolve().then(invoke);
-    // Attach a no-op rejection handler so a rejection arriving after a timeout
-    // never surfaces as an unhandledRejection.
-    pending.catch(() => {});
     try {
         return await Promise.race([
-            pending,
+            Promise.resolve().then(invoke),
             new Promise((resolveTimeout) => {
                 timer = setTimeout(() => resolveTimeout(null), timeoutMs);
                 timer.unref?.();
@@ -259,14 +232,6 @@ async function callRpcWithTimeout(invoke, timeoutMs) {
     }
 }
 
-/**
- * Live working directory resolution (5-tier priority, zero startup caching):
- *   1. `session.rpc.metadata.snapshot()` -> `workingDirectory`
- *   2. `session.rpc.workspaces.getWorkspace()` -> `workspace.cwd`
- *   3. watched `session.context_changed`
- *   4. fresh `workspace.yaml` read
- *   5. `fallbackCwd` or `process.cwd()`
- */
 export async function resolveSessionCwd(sessionSource, options = {}) {
     const session = currentSession(sessionSource);
     const timeoutMs =

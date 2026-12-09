@@ -73,10 +73,6 @@ function createFakeSession({ workspacePath = null, rpc = null } = {}) {
     };
 }
 
-// ---------------------------------------------------------------------------
-// normalizeCwd & samePath
-// ---------------------------------------------------------------------------
-
 test("normalizeCwd strips Windows verbatim and UNC prefixes and normalizes slashes", () => {
     assert.equal(normalizeCwd(null), null);
     assert.equal(normalizeCwd(undefined), null);
@@ -99,11 +95,11 @@ test("normalizeCwd strips Windows verbatim and UNC prefixes and normalizes slash
     assert.equal(normalizeCwd("///"), "/");
 });
 
-test("samePath compares Windows paths case-insensitively across slashes and verbatim prefixes", () => {
+test("samePath compares Windows paths case-insensitively and POSIX paths case-sensitively", () => {
     assert.equal(samePath("\\\\?\\C:\\Dev\\Repo\\", "c:/dev/repo"), true);
     assert.equal(samePath("\\\\?\\UNC\\Server\\Share\\Dir", "\\\\server\\share\\dir\\"), true);
     assert.equal(samePath("C:\\Dev\\RepoA", "C:\\Dev\\RepoB"), false);
-    assert.equal(samePath("/tmp/Repo", "/tmp/repo"), process.platform === "win32");
+    assert.equal(samePath("/tmp/Repo", "/tmp/repo"), false);
     assert.equal(samePath("", "C:\\Dev"), false);
     assert.equal(samePath(null, "C:\\Dev"), false);
 });
@@ -118,29 +114,21 @@ test("canonicalPath resolves real directories cleanly", () => {
     }
 });
 
-// ---------------------------------------------------------------------------
-// readWorkspaceCwdSync
-// ---------------------------------------------------------------------------
-
 test("readWorkspaceCwdSync parses YAML scalars, BOM, CRLF, verbatim paths, and never caches", () => {
     const dir = makeTempDir("porthole-cwd-yaml-");
     const file = join(dir, "workspace.yaml");
     try {
         assert.equal(readWorkspaceCwdSync(dir), null);
 
-        // Unquoted with trailing comment
         writeFileSync(file, "id: abc\ncwd: /tmp/repo-one  # active\n", "utf8");
         assert.equal(readWorkspaceCwdSync(dir), "/tmp/repo-one");
 
-        // Re-read fresh after edit (no caching)
         writeFileSync(file, "\uFEFFcwd: 'C:\\Dev\\it''s-here\\'\r\n", "utf8");
         assert.equal(readWorkspaceCwdSync(dir), "C:\\Dev\\it's-here");
 
-        // Double-quoted with escaped backslashes and verbatim prefix
         writeFileSync(file, 'cwd: "\\\\\\\\?\\\\C:\\\\Dev\\\\quoted-repo\\\\"\r\n', "utf8");
         assert.equal(readWorkspaceCwdSync(dir), "C:\\Dev\\quoted-repo");
 
-        // Null / tilde / empty
         writeFileSync(file, "cwd: null\n", "utf8");
         assert.equal(readWorkspaceCwdSync(dir), null);
         writeFileSync(file, "cwd: ~\n", "utf8");
@@ -148,17 +136,12 @@ test("readWorkspaceCwdSync parses YAML scalars, BOM, CRLF, verbatim paths, and n
         writeFileSync(file, "cwd:   \n", "utf8");
         assert.equal(readWorkspaceCwdSync(dir), null);
 
-        // Indented nested cwd is ignored in favor of top-level cwd
         writeFileSync(file, "nested:\n  cwd: /wrong\ncwd: /right\n", "utf8");
         assert.equal(readWorkspaceCwdSync(dir), "/right");
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
 });
-
-// ---------------------------------------------------------------------------
-// resolveSessionCwd (5-tier priority, RPC timeout/errors, getter unwrapping)
-// ---------------------------------------------------------------------------
 
 test("resolveSessionCwd follows 5-tier priority and switches live without caching", async () => {
     const sessionDir = makeTempDir("porthole-cwd-tiers-");
@@ -193,29 +176,23 @@ test("resolveSessionCwd follows 5-tier priority and switches live without cachin
         const getSession = () => session;
         const unwatch = watchSessionCwd(getSession);
         try {
-            // Tier 1: rpc.metadata.snapshot
             assert.equal(await resolveSessionCwd(getSession), repoA);
 
-            // Live change via Tier 1
             snapshotDir = repoE;
             assert.equal(await resolveSessionCwd(getSession), repoE);
 
-            // Tier 2: rpc.workspaces.getWorkspace when Tier 1 returns null
             snapshotDir = null;
             assert.equal(await resolveSessionCwd(getSession), repoB);
 
-            // Tier 3: watched session.context_changed when Tier 1 & 2 return null
             workspaceDir = null;
             session.emit("session.context_changed", { data: { cwd: repoC } });
             assert.equal(await resolveSessionCwd(getSession), repoC);
             assert.equal(resolveSessionCwdSync(getSession), repoC);
 
-            // Tier 4: workspace.yaml when no watched CWD
             resetWatchedSessionCwd(getSession);
             assert.equal(await resolveSessionCwd(getSession), repoD);
             assert.equal(resolveSessionCwdSync(getSession), repoD);
 
-            // Tier 5: fallbackCwd when workspace.yaml has no cwd
             writeFileSync(join(sessionDir, "workspace.yaml"), "cwd: null\n", "utf8");
             assert.equal(await resolveSessionCwd(getSession, { fallbackCwd: repoE }), repoE);
             assert.equal(resolveSessionCwdSync(getSession, { fallbackCwd: repoE }), repoE);
@@ -264,7 +241,6 @@ test("resolveSessionCwd handles RPC rejection and timeout without unhandled reje
         const resolved = await resolveSessionCwd(session, { rpcTimeoutMs: 25 });
         assert.equal(resolved, repoFallback);
 
-        // Wait past the late rejection to confirm zero unhandledRejection events
         await new Promise((r) => setTimeout(r, 90));
         assert.equal(unhandled.length, 0);
     } finally {
@@ -274,10 +250,6 @@ test("resolveSessionCwd handles RPC rejection and timeout without unhandled reje
         rmSync(repoFallback, { recursive: true, force: true });
     }
 });
-
-// ---------------------------------------------------------------------------
-// watchSessionCwd + endpoint.mjs live refresh on /cd
-// ---------------------------------------------------------------------------
 
 test("watchSessionCwd updates presence file live on session.context_changed and cleans up", () => {
     const fakeHome = makeTempDir("porthole-cwd-home-");
@@ -297,14 +269,12 @@ test("watchSessionCwd updates presence file live on session.context_changed and 
         try {
             assert.equal(session.listenerCount("session.context_changed"), 1);
 
-            // Initial start in repoA via explicit cwd
             endpoint.start(session, { version: "1.4.0", cwd: repoA });
             const presenceFile = join(fakeHome, "porthole", `cli-${endpoint.endpointId()}.json`);
             const first = JSON.parse(readFileSync(presenceFile, "utf8"));
             assert.equal(samePath(first.cwd, repoA), true);
             assert.equal(samePath(first.projectRoot, repoA), true);
 
-            // Simulate /cd into repoB (with verbatim prefix on Windows)
             const emittedPath = process.platform === "win32" ? `\\\\?\\${repoB}\\` : repoB;
             session.emit("session.context_changed", { data: { cwd: emittedPath } });
 
@@ -313,7 +283,6 @@ test("watchSessionCwd updates presence file live on session.context_changed and 
             assert.equal(samePath(second.cwd, repoB), true);
             assert.equal(samePath(second.projectRoot, repoB), true);
 
-            // describe() reflects live cwd dynamically without sticky startup projectRoot
             const described = endpoint.describe(session);
             assert.equal(samePath(described.cwd, repoB), true);
             assert.equal(samePath(described.projectRoot, repoB), true);
@@ -330,20 +299,12 @@ test("watchSessionCwd updates presence file live on session.context_changed and 
     }
 });
 
-// ---------------------------------------------------------------------------
-// git.mjs verbatim path handling
-// ---------------------------------------------------------------------------
-
 test("git.mjs projectRoot and isGitRepo handle Windows verbatim paths cleanly", () => {
     const repo = sharedRepoA;
     const input = process.platform === "win32" ? `\\\\?\\${repo}\\` : `${repo}/`;
     assert.equal(isGitRepo(input), true);
     assert.equal(samePath(projectRoot(input), repo), true);
 });
-
-// ---------------------------------------------------------------------------
-// opensession.mjs (D10): live CWD + repo-mismatch note on existing-window
-// ---------------------------------------------------------------------------
 
 function writeCompanionHeartbeat(copilotHomeDir, { windowId, sessionId, sessionFolder, workspaceFolders }) {
     const dir = join(copilotHomeDir, "porthole");
@@ -397,14 +358,12 @@ test("opensession /cops auto keeps existing-window and appends mismatch note aft
             },
         });
 
-        // Live CWD is repoB, while existing window only has repoA open
         const output = await openSession(session, { sessionId }, { mode: "auto", revealPlan: false });
         assert.match(output, /already has its own VS Code window/);
         assert.match(output, /porthole_open_session/);
         assert.match(output, /mode.*"new"/);
         assert.equal(output.includes(repoB), true);
 
-        // Dry-run describePlan also reports the mismatch when planned for repoB
         const dryPlan = planOpenSession(session, { sessionId }, { mode: "auto", revealPlan: false, cwd: repoB });
         assert.equal(dryPlan.action, "existing-window");
         assert.equal(dryPlan.projectMismatch, true);
@@ -412,7 +371,6 @@ test("opensession /cops auto keeps existing-window and appends mismatch note aft
         assert.match(dryText, /porthole_open_session/);
         assert.match(dryText, /mode.*"new"/);
 
-        // When live CWD matches repoA (even with verbatim/case/slash variation), no mismatch note
         liveCwd = process.platform === "win32" ? `\\\\?\\${repoA.toUpperCase()}\\` : `${repoA}/`;
         const matchOutput = await openSession(session, { sessionId }, { mode: "auto", revealPlan: false });
         assert.match(matchOutput, /already has its own VS Code window/);
@@ -454,10 +412,6 @@ test("planOpenSession resolves live CWD from workspace.yaml while honoring expli
     }
 });
 
-// ---------------------------------------------------------------------------
-// Remaining CLI modules: live session CWD resolution across entrypoints
-// ---------------------------------------------------------------------------
-
 test("changes resolves live session CWD while preserving explicit deps.cwd override", async () => {
     const repoA = makeGitRepo("porthole-changes-liveA-");
     const repoB = makeGitRepo("porthole-changes-liveB-");
@@ -498,7 +452,6 @@ test("annotate, parseTarget, and goto resolve relative files against live sessio
         const absFile = join(repo, relFile);
         writeFileSync(absFile, "export const x = 1;\n", "utf8");
 
-        // parseTarget with explicit cwd identifies relative file that does not exist in process.cwd()
         assert.deepEqual(parseTarget(relFile, repo), { kind: "file", file: relFile });
         assert.equal(samePath(resolveFile(relFile, process.platform === "win32" ? `\\\\?\\${repo}\\` : repo), absFile), true);
 
@@ -513,7 +466,6 @@ test("annotate, parseTarget, and goto resolve relative files against live sessio
             },
         });
 
-        // No companion running, so annotate resolves the file (does NOT report "none of those files exist")
         const annOut = await annotate(
             { annotations: [{ file: relFile, startLine: 1, message: "note" }] },
             undefined,
@@ -521,7 +473,6 @@ test("annotate, parseTarget, and goto resolve relative files against live sessio
         );
         assert.doesNotMatch(annOut, /none of those files exist/);
 
-        // goto resolves the file in live repo (does NOT report "file not found")
         const gotoOut = await goto(session, `${relFile}:1`);
         assert.doesNotMatch(gotoOut, /file not found/);
     } finally {
@@ -553,14 +504,12 @@ test("tour resolves step files against live session CWD and honors deps.cwd over
             },
         });
 
-        // Live CWD is repoA: step-a.js exists (no "none of those files exist")
         const resLive = await tour(
             { title: "Live", steps: [{ file: "step-a.js", startLine: 1, endLine: 1, stepTitle: "A", narration: "n" }] },
             () => session,
         );
         assert.doesNotMatch(resLive, /none of those files exist/);
 
-        // Override deps.cwd to repoB: step-b.js exists
         const resOverride = await tour(
             { title: "Override", steps: [{ file: "step-b.js", startLine: 1, endLine: 1, stepTitle: "B", narration: "n" }] },
             () => session,
@@ -582,7 +531,6 @@ test("guide example and doctor use live session CWD instead of startup process.c
     const prevHome = process.env.COPILOT_HOME;
     process.env.COPILOT_HOME = fakeHome;
     try {
-        // Create a source file large enough (>= 700 bytes) for candidateFiles
         writeFileSync(join(repo, "live-module.mjs"), `// ${"x".repeat(800)}\nexport const ok = true;\n`, "utf8");
 
         const sentPrompts = [];
