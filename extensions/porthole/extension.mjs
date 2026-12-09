@@ -38,18 +38,25 @@ import {
     goto,
     parseTarget,
     resolveFile,
-    tools as portholeTools,
+    toolHandlers as portholeToolHandlers,
 } from "./lib/annotate.mjs";
 import { doctor, pluginVersion } from "./lib/doctor.mjs";
 import { example, help, subcommand, unknownSubcommand } from "./lib/guide.mjs";
 import * as endpoint from "./lib/endpoint.mjs";
 import * as outbox from "./lib/outbox.mjs";
-import { problems, tools as problemTools } from "./lib/problems.mjs";
-import { tools as changeTools } from "./lib/changes.mjs";
-import { exitTour, tour, tours, tools as tourTools } from "./lib/tour.mjs";
-import { review, tools as reviewTools } from "./lib/reviews.mjs";
-import { openSession, parseArgs, tools as openSessionTools } from "./lib/opensession.mjs";
-import { tools as previewTools } from "./lib/preview.mjs";
+import { problems, toolHandlers as problemToolHandlers } from "./lib/problems.mjs";
+import { toolHandlers as changeToolHandlers } from "./lib/changes.mjs";
+import { exitTour, tours, toolHandlers as tourToolHandlers } from "./lib/tour.mjs";
+import { review, toolHandlers as reviewToolHandlers } from "./lib/reviews.mjs";
+import { openSession, parseArgs, toolHandlers as openSessionToolHandlers } from "./lib/opensession.mjs";
+import { toolHandlers as previewToolHandlers } from "./lib/preview.mjs";
+import {
+    bindCommands,
+    bindTools,
+    createCommandHandlers,
+    loadManifest,
+    mergeHandlerMaps,
+} from "./lib/manifest.mjs";
 import { git, projectRoot, isGitRepo } from "./lib/git.mjs";
 import { launchEditor, resolveEditorTarget } from "./lib/editor.mjs";
 import { notifyIfUpdateAvailable } from "./lib/update.mjs";
@@ -237,7 +244,7 @@ async function handleGoto(session, ctx) {
         );
         return;
     }
-    await session.log(await goto(session, raw));
+    await session.log(await goto(session, raw, undefined, null, ctx));
 }
 
 async function handleAnnotate(session, ctx) {
@@ -255,7 +262,7 @@ async function handleAnnotate(session, ctx) {
 
     const target = parseTarget(locator, cwd);
     if (!target || target.kind === "symbol") {
-        await session.log(await goto(session, locator, message, cwd));
+        await session.log(await goto(session, locator, message, cwd, ctx));
         return;
     }
 
@@ -280,6 +287,7 @@ async function handleAnnotate(session, ctx) {
             },
             cwd,
             session,
+            ctx,
         ),
     );
 }
@@ -288,119 +296,47 @@ async function handleAnnotate(session, ctx) {
 // Registration
 // ---------------------------------------------------------------------------
 
-/**
- * Refreshes presence on every command.
- *
- * `ctx.sessionId` is exact and only exists here, so this is where a session id
- * that was unknown at load finally gets filled in.
- */
-const withPresence = (handler) => (ctx) => {
+const withCommandPresence = (handler) => (ctx) => {
     endpoint.touch(session, ctx);
     return handler(ctx);
 };
 
+const withToolPresence = (handler) => (args, invocation) => {
+    endpoint.touch(session, invocation);
+    return handler(args, invocation);
+};
+
+const commandHandlers = createCommandHandlers(() => session, {
+    handleOpenSession,
+    handleVsDiff,
+    handleGoto,
+    handleAnnotate,
+    clearAnnotations,
+    subcommand,
+    help,
+    example,
+    tours,
+    unknownSubcommand,
+    doctor,
+    problems,
+    exitTour,
+    review,
+});
+
+const toolHandlerMap = mergeHandlerMaps([
+    portholeToolHandlers(() => session),
+    openSessionToolHandlers(() => session),
+    problemToolHandlers(() => session),
+    changeToolHandlers(() => session),
+    tourToolHandlers(() => session),
+    reviewToolHandlers(() => session),
+    previewToolHandlers(() => session),
+]);
+
+const manifest = loadManifest();
 const session = await joinSession({
-    commands: [
-        {
-            name: "cops",
-            description:
-                "Open this worktree + session in its own VS Code workspace. Reuses only this session's window. Args: dry-run, no-plan",
-            handler: withPresence((ctx) => handleOpenSession(session, ctx)),
-        },
-        {
-            name: "open-session",
-            description:
-                "Open this worktree + session in its own VS Code workspace. Reuses only this session's window. Args: dry-run, no-plan",
-            handler: withPresence((ctx) => handleOpenSession(session, ctx)),
-        },
-        {
-            name: "vsdiff",
-            description:
-                "Open diffs in VS Code: no args = uncommitted, or a commit, a range, 'staged', or two file paths",
-            handler: withPresence((ctx) => handleVsDiff(session, ctx)),
-        },
-        {
-            name: "goto",
-            description:
-                "Open a file in VS Code: /goto <file>[:line[:col]], <file>:<start>-<end> to highlight a range, or a symbol name",
-            handler: withPresence((ctx) => handleGoto(session, ctx)),
-        },
-        {
-            name: "annotate",
-            description:
-                "Annotate code in VS Code: /annotate <file>:<start>[-<end>] [message], or a symbol name",
-            handler: withPresence((ctx) => handleAnnotate(session, ctx)),
-        },
-        {
-            name: "annotate-clear",
-            description: "Remove every porthole annotation from VS Code",
-            handler: withPresence(async () => session.log(await clearAnnotations(session))),
-        },
-        {
-            name: "porthole",
-            description:
-                "porthole: /porthole help, /porthole example (see it on your own code), /porthole tours (the library), /porthole (diagnose)",
-            handler: withPresence(async (ctx) => {
-                switch (subcommand(ctx.args)) {
-                    case "help":
-                        return session.log(help());
-                    case "example":
-                        return session.log(await example(session));
-                    case "tours":
-                        return session.log(await tours({}, session));
-                    case "unknown":
-                        return session.log(unknownSubcommand(ctx.args));
-                    // Bare /porthole stays the doctor, so muscle memory survives.
-                    default:
-                        return doctor(session, ctx);
-                }
-            }),
-        },
-        {
-            name: "problems",
-            description:
-                "Show the errors and warnings VS Code is currently reporting: /problems [open|workspace]",
-            handler: withPresence(async (ctx) =>
-                session.log(
-                    await problems({ scope: (ctx.args || "").trim() || "open" }, session),
-                ),
-            ),
-        },
-        {
-            name: "tour-exit",
-            description: "Stop walking the active tour. It stays in the library",
-            handler: withPresence(async () => session.log(await exitTour(session))),
-        },
-        {
-            name: "reviews",
-            description:
-                "Saved review findings: /reviews (list), /reviews load <name>. Named 'reviews' because /review is built in",
-            handler: withPresence(async (ctx) => {
-                const [action, ...rest] = (ctx.args || "").trim().split(/\s+/).filter(Boolean);
-                if (!action) return session.log(await review({ action: "list" }, () => session));
-                if (action === "load") {
-                    return session.log(
-                        await review({ action: "load", slug: rest[0] }, () => session),
-                    );
-                }
-                if (action === "save") {
-                    return session.log(
-                        await review({ action: "save", title: rest.join(" ") }, () => session),
-                    );
-                }
-                return session.log("porthole: usage - /reviews, /reviews load <name>, /reviews save <title>");
-            }),
-        },
-    ],
-    tools: [
-        ...portholeTools(() => session),
-        ...openSessionTools(() => session),
-        ...problemTools(() => session),
-        ...changeTools(() => session),
-        ...tourTools(() => session),
-        ...reviewTools(() => session),
-        ...previewTools(() => session),
-    ],
+    commands: bindCommands(manifest, commandHandlers, { wrap: withCommandPresence }),
+    tools: bindTools(manifest, toolHandlerMap, { wrap: withToolPresence }),
 });
 
 // ---------------------------------------------------------------------------

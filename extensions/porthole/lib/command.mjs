@@ -1,5 +1,14 @@
 import { spawn } from "node:child_process";
 
+export function stripElectronRunAsNode(source = process.env) {
+    const clean = {};
+    for (const [key, value] of Object.entries(source)) {
+        if (key.toLowerCase() === "electron_run_as_node") continue;
+        clean[key] = value;
+    }
+    return clean;
+}
+
 /** A bounded, non-interactive child process. Failure never looks like empty output. */
 export function runCommand(command, args, {
     cwd,
@@ -69,18 +78,19 @@ export function runCommand(command, args, {
         };
 
         try {
+            const childEnv = stripElectronRunAsNode({
+                ...process.env,
+                GIT_OPTIONAL_LOCKS: "0",
+                GIT_TERMINAL_PROMPT: "0",
+                GH_PROMPT_DISABLED: "1",
+                ...env,
+            });
             child = spawn(command, args, {
                 cwd,
                 shell: false,
                 windowsHide: true,
                 stdio: ["pipe", "pipe", "pipe"],
-                env: {
-                    ...process.env,
-                    GIT_OPTIONAL_LOCKS: "0",
-                    GIT_TERMINAL_PROMPT: "0",
-                    GH_PROMPT_DISABLED: "1",
-                    ...env,
-                },
+                env: childEnv,
             });
         } catch (error) {
             failure = { reason: "spawn-failed", error: error.message };

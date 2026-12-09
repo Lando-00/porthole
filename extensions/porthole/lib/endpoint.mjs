@@ -16,7 +16,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { copilotHome } from "./config.mjs";
 import {
@@ -26,6 +26,9 @@ import {
 } from "./capabilities.mjs";
 import { normalizeCwd, resolveSessionCwdSync } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
+import { hasSessionIdentityConflict, resolveSessionId } from "./target.mjs";
+
+export { resolveSessionId };
 
 const ENDPOINT_ID = randomBytes(8).toString("hex");
 const STARTED_AT = new Date().toISOString();
@@ -47,28 +50,17 @@ function presencePath() {
 }
 
 /**
- * The session id, if it can be worked out yet.
- *
- * `session.workspacePath` is the SDK's own answer and its basename is the id.
- * A command handler's `ctx.sessionId` is exact, so it wins when available.
- */
-function resolveSessionId(session, ctx) {
-    if (ctx?.sessionId) return ctx.sessionId;
-    const dir = session?.workspacePath;
-    if (typeof dir === "string" && dir) return basename(dir);
-    return null;
-}
-
-/**
  * Builds the presence record without writing it.
  *
  * Used by the doctor, which should report on the world rather than change it.
  */
 export function describe(session, ctx = null, extra = {}) {
-    const cwd = normalizeCwd(extra.cwd) || resolveSessionCwdSync(session, { ctx });
+    const conflicted = hasSessionIdentityConflict(session, ctx);
+    const safeCtx = conflicted ? null : ctx;
+    const cwd = normalizeCwd(extra.cwd) || resolveSessionCwdSync(session, { ctx: safeCtx });
     return {
         endpointId: ENDPOINT_ID,
-        sessionId: resolveSessionId(session, ctx) || cached.sessionId,
+        sessionId: (conflicted ? null : resolveSessionId(session, ctx)) || cached.sessionId,
         sessionName: extra.sessionName ?? cached.sessionName,
         protocolLevel: CLI_PROTOCOL_LEVEL,
         capabilities: [...CLI_CAPABILITIES],
@@ -91,6 +83,9 @@ export function describe(session, ctx = null, extra = {}) {
  * as anything reveals it.
  */
 export function touch(session, ctx = null, extra = {}) {
+    if (hasSessionIdentityConflict(session, ctx)) {
+        return describe(session, ctx, extra);
+    }
     const sessionId = resolveSessionId(session, ctx) || cached.sessionId;
     cached = {
         sessionId,

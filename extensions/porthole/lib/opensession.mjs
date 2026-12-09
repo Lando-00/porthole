@@ -19,8 +19,17 @@ import { config, copilotHome } from "./config.mjs";
 import { normalizeCwd, resolveSessionCwd, resolveSessionCwdSync, samePath } from "./cwd.mjs";
 import { launchEditor, resolveEditorTarget } from "./editor.mjs";
 import { projectRoot } from "./git.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { classifyOwnership } from "./ownership.mjs";
+import {
+    companionOptions,
+    hasSessionIdentityConflict,
+    resolveSessionId,
+    sessionPath as resolveSessionPath,
+} from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
+
+export { resolveSessionId, resolveSessionPath };
 
 // ---------------------------------------------------------------------------
 // Arguments
@@ -57,27 +66,6 @@ function sessionFolderFor(sessionId) {
     if (!sessionId) return null;
     const dir = join(copilotHome(), "session-state", sessionId);
     return existsSync(dir) ? dir : null;
-}
-
-/**
- * The session id, from whichever source has it.
- *
- * A command handler's `ctx.sessionId` is exact. A tool call has no ctx at all,
- * so it falls back to the SDK's own `session.workspacePath`, whose basename is
- * the id - otherwise the tool could never find the session folder.
- */
-export function resolveSessionId(session, ctx) {
-    if (ctx?.sessionId) return ctx.sessionId;
-    const dir = session?.workspacePath;
-    if (typeof dir === "string" && dir) return basename(dir);
-    return null;
-}
-
-export function resolveSessionPath(session, ctx) {
-    if (typeof session?.workspacePath === "string" && session.workspacePath) {
-        return session.workspacePath;
-    }
-    return sessionFolderFor(resolveSessionId(session, ctx));
 }
 
 function windowSummary(companion) {
@@ -298,6 +286,37 @@ export function planOpenSession(session, ctx, options = {}) {
     const cwd = normalizeCwd(options.cwd) || resolveSessionCwdSync(session, { ctx });
     const root = projectRoot(cwd);
     const projectName = basename(root);
+    if (hasSessionIdentityConflict(session, ctx)) {
+        return {
+            ok: false,
+            action: "refuse",
+            error:
+                "conflicting Copilot session identity between workspace and invocation; " +
+                "refusing to select or open a window",
+            cwd,
+            projectRoot: root,
+            projectName,
+            sessionId: null,
+            sessionFolder: null,
+            planFile: null,
+            revealPlanRequested,
+            revealPlan: false,
+            editor: {
+                command: null,
+                connected: false,
+                ideName: null,
+                reason: "conflict",
+                because: "session identity is conflicted",
+            },
+            mode,
+            companion: null,
+            candidates: [],
+            steps: [],
+            workspaceFile: null,
+            addFolder: null,
+            folders: null,
+        };
+    }
     const sessionId = resolveSessionId(session, ctx);
     const sessionFolder = sessionFolderFor(sessionId);
     const planFile = planFileFor(sessionFolder);
@@ -737,15 +756,13 @@ export function windows() {
     return lines.join("\n");
 }
 
-export async function focusWindow(options = {}, session = null) {
-    const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session));
-    const sessionPath = resolveSessionPath(session, null);
-    const result = await callCompanion("focus", null, {
-        contextPath: cwd,
-        sessionId: resolveSessionId(session, null),
-        sessionPath,
-        windowId: options.windowId || null,
-    });
+export async function focusWindow(options = {}, session = null, ctx = null) {
+    const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session, { ctx }));
+    const result = await callCompanion(
+        "focus",
+        null,
+        companionOptions(cwd, session, { ctx, windowId: options.windowId || null }),
+    );
     if (!result.ok) {
         return withDeliveryNotes(result, `porthole: could not focus the window - ${result.error || result.reason}`);
     }
@@ -754,100 +771,21 @@ export async function focusWindow(options = {}, session = null) {
         : "porthole: requested attention from the exact VS Code window for this Copilot session.");
 }
 
+export function toolHandlers(getSession) {
+    return {
+        porthole_open_session: async (args, invocation) =>
+            openSession(getSession(), invocation ?? null, {
+                dryRun: Boolean(args?.dryRun),
+                revealPlan: args?.revealPlan !== false,
+                mode: args?.mode || "auto",
+                windowId: args?.windowId || null,
+            }),
+        porthole_windows: async () => windows(),
+        porthole_focus_window: async (args, invocation) =>
+            focusWindow(args, getSession(), invocation ?? null),
+    };
+}
+
 export function tools(getSession) {
-    return [
-        {
-            name: "porthole_open_session",
-            description:
-                "Open the user's project and their current Copilot session folder together in " +
-                "one VS Code workspace. Default mode 'auto' does the safe /cops behavior: reuse " +
-                "only a window already bound to this exact Copilot session, otherwise open a " +
-                "new window. Use mode 'new' when the user asks for separation. Use mode 'reuse' " +
-                "only when the user explicitly asks to use an unbound existing window. A window " +
-                "already bound to another Copilot session is refused, because one companion " +
-                "window cannot safely represent two sessions. If several windows exist, call " +
-                "porthole_windows, ask the user which one " +
-                "they mean, then pass its windowId; never guess. " +
-                "ONLY call this when the user has explicitly asked you to open, show or set up " +
-                "their session, workspace or editor. NEVER call it proactively, speculatively, " +
-                "or because it might be convenient: it takes over the user's screen by opening " +
-                "or re-arranging windows, which is disruptive if they did not ask for it. " +
-                "If you are unsure whether they want it, ask instead of calling. " +
-                "Use dryRun to describe what would happen without touching anything, which is " +
-                "always safe.",
-            parameters: {
-                type: "object",
-                properties: {
-                    dryRun: {
-                        type: "boolean",
-                        description:
-                            "Preview only: report the editor that would be used, whether an " +
-                            "existing window would be reused, the paths involved and whether " +
-                            "plan.md would open - without launching anything or writing any " +
-                            "file. Default false.",
-                    },
-                    revealPlan: {
-                        type: "boolean",
-                        description:
-                            "Open the session's plan.md as the active editor when one exists. " +
-                            "Default true. Set false if the user only wants the folders open.",
-                    },
-                    mode: {
-                        type: "string",
-                        enum: ["auto", "new", "reuse"],
-                        description:
-                            "'auto' (default) reuses only this session's existing window, else " +
-                            "opens a new one. 'new' forces a separate window. 'reuse' adds this " +
-                            "project/session to one explicitly selected unbound window.",
-                    },
-                    windowId: {
-                        type: "string",
-                        description:
-                            "Exact id from porthole_windows. Use with mode 'reuse' when more than " +
-                            "one window exists. Never invent or guess it.",
-                    },
-                },
-            },
-            // No ctx: a tool call gets its session id from session.workspacePath.
-            handler: async (args) =>
-                openSession(getSession(), null, {
-                    dryRun: Boolean(args?.dryRun),
-                    revealPlan: args?.revealPlan !== false,
-                    mode: args?.mode || "auto",
-                    windowId: args?.windowId || null,
-                }),
-        },
-        {
-            name: "porthole_windows",
-            description:
-                "List the live VS Code windows running the porthole companion, including each " +
-                "window's stable id, workspace folders, and bound Copilot session. Call this " +
-                "when the user asks to reuse an existing window and more than one might match. " +
-                "Show the human-readable choices and ask the user which one they mean; then pass " +
-                "the selected windowId to porthole_open_session. This tool is read-only.",
-            parameters: { type: "object", properties: {} },
-            handler: async () => windows(),
-        },
-        {
-            name: "porthole_focus_window",
-            description:
-                "Focus the exact VS Code window bound to the current Copilot session without " +
-                "opening, reusing, or modifying any workspace. If the user selected a window " +
-                "from porthole_windows, pass its windowId. Never guess between multiple windows. " +
-                "ONLY call this when the user explicitly asks to focus, bring forward, or switch " +
-                "to a VS Code window because it deliberately changes their foreground context.",
-            parameters: {
-                type: "object",
-                properties: {
-                    windowId: {
-                        type: "string",
-                        description:
-                            "Optional exact id from porthole_windows. Omit it to target the " +
-                            "window bound to the current Copilot session.",
-                    },
-                },
-            },
-            handler: async (args) => focusWindow(args, getSession()),
-        },
-    ];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }

@@ -5,6 +5,7 @@ import { lstat, open } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { runCommand } from "./command.mjs";
 import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
 
 export const CHANGE_LIMITS = Object.freeze({
     totalMs: 10_000,
@@ -706,10 +707,10 @@ export function formatChanges(model) {
         : `porthole: the ${files.length}-file inventory exceeds the model-output budget. No complete inventory is shown; inspect Git directly.`;
 }
 
-export async function changes(args = {}, getSession = null, deps = {}) {
+export async function changes(args = {}, getSession = null, deps = {}, ctx = null) {
     const effectiveDeps = deps.cwd
         ? deps
-        : { ...deps, cwd: await resolveSessionCwd(getSession) };
+        : { ...deps, cwd: await resolveSessionCwd(getSession, { ctx }) };
     try { return formatChanges(await collectChanges(args, effectiveDeps)); }
     catch (error) {
         if (!(error instanceof EvidenceError)) throw error;
@@ -717,27 +718,12 @@ export async function changes(args = {}, getSession = null, deps = {}) {
     }
 }
 
+export function toolHandlers(getSession = null) {
+    return {
+        porthole_changes: (args, invocation) => changes(args, getSession, {}, invocation ?? null),
+    };
+}
+
 export function tools(getSession = null) {
-    return [{
-        name: "porthole_changes",
-        description:
-            "Read change evidence before a walkthrough of a PR, branch or recent edits. " +
-            "Small comparisons include candidate ranges; large ones return filenames and line " +
-            "counts so you can read the repository yourself. Historical/index ranges belong " +
-            "to that comparison, not necessarily current files. Read current saved code before " +
-            "publishing a Tour. Inspect reported omissions, unknown counts and incomplete " +
-            "collection; never equate an inventory with completed review. This is read-only " +
-            "and does not open an editor, stage, fetch or check out code.",
-        parameters: {
-            type: "object",
-            properties: {
-                since: { type: "string", description: "Branch (merge-base), commit, a..b/a...b, <commit>^! (that commit's own changes), staged, or uncommitted. Omit for automatic comparison selection." },
-                pr: { type: "integer", description: "Positive GitHub PR number, using gh. Mutually exclusive with since. An unavailable local PR revision yields labelled inventory, not a forced checkout." },
-                limit: { type: "integer", description: "Maximum small-comparison candidates; default 60, max 200. Does not hide inventory files." },
-                includeAll: { type: "boolean", description: "Include generated/noise text candidate detail. All files remain accounted for; binaries remain metadata." },
-                merge: { type: "boolean", description: "Merge nearby non-deletion hunks; default true." },
-            },
-        },
-        handler: (args) => changes(args, getSession),
-    }];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }
