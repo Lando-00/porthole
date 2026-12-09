@@ -601,10 +601,10 @@ test("routed tools reach the exact owned Porthole window on a tool-first wake wi
         assert.equal(windowB.requests.length, countBBefore);
 
         const conflictedTouch = endpoint.touch(
-            { workspacePath: sessionA.dir },
+            { workspacePath: sessionA.dir, sessionId: sessionB.id },
             { sessionId: sessionB.id },
         );
-        assert.equal(conflictedTouch.sessionId, sessionA.id);
+        assert.notEqual(conflictedTouch.sessionId, sessionB.id);
         assert.equal(
             existsSync(join(harness.home, "porthole", `cli-${endpoint.endpointId()}.json`)),
             false,

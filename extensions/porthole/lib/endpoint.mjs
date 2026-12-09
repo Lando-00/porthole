@@ -55,11 +55,12 @@ function presencePath() {
  * Used by the doctor, which should report on the world rather than change it.
  */
 export function describe(session, ctx = null, extra = {}) {
-    const safeCtx = hasSessionIdentityConflict(session, ctx) ? null : ctx;
+    const conflicted = hasSessionIdentityConflict(session, ctx);
+    const safeCtx = conflicted ? null : ctx;
     const cwd = normalizeCwd(extra.cwd) || resolveSessionCwdSync(session, { ctx: safeCtx });
     return {
         endpointId: ENDPOINT_ID,
-        sessionId: resolveSessionId(session, safeCtx) || cached.sessionId,
+        sessionId: (conflicted ? null : resolveSessionId(session, ctx)) || cached.sessionId,
         sessionName: extra.sessionName ?? cached.sessionName,
         protocolLevel: CLI_PROTOCOL_LEVEL,
         capabilities: [...CLI_CAPABILITIES],
@@ -83,7 +84,7 @@ export function describe(session, ctx = null, extra = {}) {
  */
 export function touch(session, ctx = null, extra = {}) {
     if (hasSessionIdentityConflict(session, ctx)) {
-        return describe(session, null, extra);
+        return describe(session, ctx, extra);
     }
     const sessionId = resolveSessionId(session, ctx) || cached.sessionId;
     cached = {
