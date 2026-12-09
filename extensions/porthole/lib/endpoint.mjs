@@ -52,8 +52,9 @@ function presencePath() {
  * `session.workspacePath` is the SDK's own answer and its basename is the id.
  * A command handler's `ctx.sessionId` is exact, so it wins when available.
  */
-function resolveSessionId(session, ctx) {
-    if (ctx?.sessionId) return ctx.sessionId;
+export function resolveSessionId(session, ctx) {
+    if (typeof ctx?.sessionId === "string" && ctx.sessionId) return ctx.sessionId;
+    if (typeof session?.sessionId === "string" && session.sessionId) return session.sessionId;
     const dir = session?.workspacePath;
     if (typeof dir === "string" && dir) return basename(dir);
     return null;
