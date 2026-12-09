@@ -14,6 +14,7 @@ import {
     bindCommands,
     bindToolSubset,
     bindTools,
+    createCommandHandlers,
     loadManifest,
     mergeHandlerMaps,
     readManifestSource,
@@ -27,9 +28,10 @@ import * as tourMod from "../extensions/porthole/lib/tour.mjs";
 import * as reviewsMod from "../extensions/porthole/lib/reviews.mjs";
 import * as previewMod from "../extensions/porthole/lib/preview.mjs";
 import * as endpoint from "../extensions/porthole/lib/endpoint.mjs";
-import { companionOptions, sessionId, sessionPath } from "../extensions/porthole/lib/target.mjs";
+import { companionOptions, resolveSessionId, sessionPath } from "../extensions/porthole/lib/target.mjs";
 import { launchEditor } from "../extensions/porthole/lib/editor.mjs";
 import { runCommand } from "../extensions/porthole/lib/command.mjs";
+import { createPortholeHarness } from "./support/porthole-harness.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -313,6 +315,9 @@ test("all 7 tool modules bind from extension.json with zero drift", () => {
     const merged = mergeHandlerMaps(modules.map((mod) => mod.toolHandlers(getSession)));
     const bound = bindTools(manifest, merged);
     assert.equal(bound.length, 17);
+
+    const boundCommands = bindCommands(manifest, createCommandHandlers(getSession));
+    assert.equal(boundCommands.length, 10);
 });
 
 test("extension.mjs bootstraps dormant manifest bindings, presence, outbox, and tool/command presence touches", async () => {
@@ -435,15 +440,22 @@ test("tool-first dormant wakes resolve sessionId and sessionPath without workspa
         assert.equal(opensessionMod.resolveSessionId(sessionOnlyId, null), id);
         assert.equal(opensessionMod.resolveSessionPath(sessionOnlyId, null), stateDir);
 
-        assert.equal(sessionId(sessionOnlyId), id);
-        assert.equal(sessionId(() => sessionOnlyId), id);
-        assert.equal(sessionId({}, { sessionId: "inv-id" }), "inv-id");
+        assert.equal(resolveSessionId(sessionOnlyId), id);
+        assert.equal(resolveSessionId(() => sessionOnlyId), id);
+        assert.equal(resolveSessionId({}, { sessionId: "inv-id" }), "inv-id");
         assert.equal(sessionPath(sessionOnlyId), stateDir);
         assert.equal(sessionPath({ sessionId: "missing-dir-session" }), null);
 
         const opts = companionOptions(tempDir, () => sessionOnlyId);
         assert.equal(opts.sessionId, id);
         assert.equal(opts.sessionPath, stateDir);
+
+        const optsFromCtx = companionOptions(tempDir, () => ({ workspacePath: null }), {
+            ctx: { sessionId: id },
+        });
+        assert.equal(optsFromCtx.sessionId, id);
+        assert.equal(optsFromCtx.sessionPath, stateDir);
+        assert.equal("ctx" in optsFromCtx, false);
 
         const optsNoDir = companionOptions(tempDir, () => ({ sessionId: "no-dir-id" }));
         assert.equal(optsNoDir.sessionId, "no-dir-id");
@@ -469,6 +481,81 @@ test("tool-first dormant wakes resolve sessionId and sessionPath without workspa
         if (prevHome === undefined) delete process.env.COPILOT_HOME;
         else process.env.COPILOT_HOME = prevHome;
         rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test("routed tools reach the exact owned Porthole window on a tool-first wake with invocation.sessionId only", async () => {
+    const repo = makeTempDir("porthole-routed-wake-");
+    const sampleFile = join(repo, "app.js");
+    writeFileSync(sampleFile, "export const x = 1;\n", "utf8");
+    const harness = await createPortholeHarness();
+    try {
+        const sessionA = harness.addSession("aaaaaaaa-1111-2222-3333-444444444444", repo);
+        const sessionB = harness.addSession("bbbbbbbb-1111-2222-3333-444444444444", repo);
+
+        const windowA = harness.addWindow({
+            windowId: "aaaa1111bbbb2222",
+            session: sessionA,
+            routes: {
+                diagnostics: () => ({
+                    ok: true,
+                    result: {
+                        files: [],
+                        counts: { error: 0, warning: 0, info: 0, hint: 0 },
+                        truncated: false,
+                        annotations: 0,
+                        scanned: 2,
+                    },
+                }),
+                annotate: (payload) => ({ ok: true, applied: payload.annotations.length }),
+                "tour-list": () => ({ ok: true, result: { tours: [] } }),
+            },
+        });
+        const windowB = harness.addWindow({
+            windowId: "cccc3333dddd4444",
+            session: sessionB,
+            routes: {
+                diagnostics: () => {
+                    throw new Error("cross-session window B must never be routed to");
+                },
+                annotate: () => {
+                    throw new Error("cross-session window B must never be routed to");
+                },
+                "tour-list": () => {
+                    throw new Error("cross-session window B must never be routed to");
+                },
+            },
+        });
+
+        const dormantSession = () => ({ workspacePath: null });
+        const invocationA = { sessionId: sessionA.id };
+
+        const problemOut = await problemsMod
+            .toolHandlers(dormantSession)
+            .porthole_problems({ scope: "open" }, invocationA);
+        assert.match(problemOut, /No problems reported in 2 file\(s\)/);
+
+        const annotateOut = await annotateMod
+            .toolHandlers(dormantSession)
+            .porthole_annotate(
+                { annotations: [{ file: "app.js", startLine: 1, message: "entry" }] },
+                invocationA,
+            );
+        assert.match(annotateOut, /annotated 1 range\(s\)/);
+
+        const toursOut = await tourMod
+            .toolHandlers(dormantSession)
+            .porthole_tours({}, invocationA);
+        assert.match(toursOut, /Tour Library is empty/);
+
+        assert.deepEqual(
+            windowA.requests.map((r) => r.route),
+            ["diagnostics", "annotate", "tour-list"],
+        );
+        assert.equal(windowB.requests.length, 0);
+    } finally {
+        harness.dispose();
+        rmSync(repo, { recursive: true, force: true });
     }
 });
 

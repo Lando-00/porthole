@@ -45,8 +45,8 @@ function resolveStep(step, root) {
 
 // --- creating ---------------------------------------------------------------
 
-export async function tour(args = {}, getSession = null, deps = {}) {
-    const root = normalizeCwd(deps.cwd) || (await resolveSessionCwd(getSession));
+export async function tour(args = {}, getSession = null, deps = {}, ctx = null) {
+    const root = normalizeCwd(deps.cwd) || (await resolveSessionCwd(getSession, { ctx }));
     const incoming = Array.isArray(args.steps) ? args.steps : [];
     if (incoming.length === 0) return "porthole: a tour needs at least one step.";
     if (incoming.length > MAX_STEPS) {
@@ -113,7 +113,7 @@ export async function tour(args = {}, getSession = null, deps = {}) {
             sourceRepo,
             ...(recorded ? { comparison: recorded.comparison } : {}),
         },
-        companionOptions(root, getSession, { windowId: args.windowId }),
+        companionOptions(root, getSession, { windowId: args.windowId, ctx }),
     );
 
     if (!result.ok) {
@@ -179,8 +179,8 @@ export function describeComparison(comparison) {
 
 // --- listing ----------------------------------------------------------------
 
-export async function tours(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function tours(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-list",
         {
@@ -189,7 +189,7 @@ export async function tours(args = {}, sessionSource = null) {
             repo: args.repo,
             limit: args.limit,
         },
-        companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+        companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -247,8 +247,8 @@ export async function tours(args = {}, sessionSource = null) {
     return withDeliveryNotes(result, lines.join("\n"));
 }
 
-export async function discoverTours(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function discoverTours(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-discover",
         {
@@ -258,7 +258,7 @@ export async function discoverTours(args = {}, sessionSource = null) {
             limit: args.limit,
             includeLegacyCurrent: true,
         },
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -297,8 +297,8 @@ export async function discoverTours(args = {}, sessionSource = null) {
     return withDeliveryNotes(result, lines.join("\n"));
 }
 
-export async function importSavedTour(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function importSavedTour(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-import",
         {
@@ -307,7 +307,7 @@ export async function importSavedTour(args = {}, sessionSource = null) {
             targetTourId: args.targetTourId,
             replace: args.replace === true,
         },
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.imported === false) {
@@ -326,15 +326,15 @@ export async function importSavedTour(args = {}, sessionSource = null) {
     );
 }
 
-export async function cleanupLegacyTour(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function cleanupLegacyTour(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-legacy-cleanup",
         {
             sourceSessionId: args.sourceSessionId,
             sourceTourId: args.sourceTourId,
         },
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.deleted === false) {
@@ -362,7 +362,7 @@ function describeStaleness(s) {
 
 // --- activate / close / delete / goto ---------------------------------------
 
-export async function manage(args = {}, sessionSource = null) {
+export async function manage(args = {}, sessionSource = null, ctx = null) {
     const action = String(args.action || "activate");
     const tourId = String(args.tourId || "").trim();
     const presentationAction =
@@ -379,7 +379,7 @@ export async function manage(args = {}, sessionSource = null) {
         return "porthole: which tour? Call porthole_tours to see the ids.";
     }
 
-    const cwd = await resolveSessionCwd(sessionSource);
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
 
     if (action === "diff") {
         const result = await callCompanion(
@@ -389,7 +389,7 @@ export async function manage(args = {}, sessionSource = null) {
                 step: Number.isInteger(args.step) ? args.step : undefined,
                 side: args.side === "target" ? "target" : "saved",
             },
-            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         const r = result.result || {};
@@ -408,7 +408,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-activate",
             { tourId, step: Number.isInteger(args.step) ? args.step : undefined },
-            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -437,7 +437,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-exit",
             tourId ? { tourId } : {},
-            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -451,7 +451,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-delete",
             { tourId },
-            companionOptions(cwd, sessionSource),
+            companionOptions(cwd, sessionSource, { ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -464,7 +464,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-archive",
             { tourId, archived: action === "archive" },
-            companionOptions(cwd, sessionSource),
+            companionOptions(cwd, sessionSource, { ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -479,12 +479,12 @@ export async function manage(args = {}, sessionSource = null) {
 }
 
 /** The pre-library name, kept so /tour-exit keeps working. */
-export async function exitTour(sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function exitTour(sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-exit",
         {},
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     return withDeliveryNotes(
         result,
@@ -496,12 +496,16 @@ export async function exitTour(sessionSource = null) {
 
 export function toolHandlers(getSession = null) {
     return {
-        porthole_tour: async (args) => tour(args, getSession),
-        porthole_tours: async (args) => tours(args, getSession),
-        porthole_tour_discover: async (args) => discoverTours(args, getSession),
-        porthole_tour_import: async (args) => importSavedTour(args, getSession),
-        porthole_tour_cleanup_legacy: async (args) => cleanupLegacyTour(args, getSession),
-        porthole_tour_manage: async (args) => manage(args, getSession),
+        porthole_tour: async (args, invocation) => tour(args, getSession, {}, invocation ?? null),
+        porthole_tours: async (args, invocation) => tours(args, getSession, invocation ?? null),
+        porthole_tour_discover: async (args, invocation) =>
+            discoverTours(args, getSession, invocation ?? null),
+        porthole_tour_import: async (args, invocation) =>
+            importSavedTour(args, getSession, invocation ?? null),
+        porthole_tour_cleanup_legacy: async (args, invocation) =>
+            cleanupLegacyTour(args, getSession, invocation ?? null),
+        porthole_tour_manage: async (args, invocation) =>
+            manage(args, getSession, invocation ?? null),
     };
 }
 

@@ -16,7 +16,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import { copilotHome } from "./config.mjs";
 import {
@@ -26,6 +26,9 @@ import {
 } from "./capabilities.mjs";
 import { normalizeCwd, resolveSessionCwdSync } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
+import { resolveSessionId } from "./target.mjs";
+
+export { resolveSessionId };
 
 const ENDPOINT_ID = randomBytes(8).toString("hex");
 const STARTED_AT = new Date().toISOString();
@@ -44,20 +47,6 @@ export function portholeHome() {
 
 function presencePath() {
     return join(portholeHome(), `cli-${ENDPOINT_ID}.json`);
-}
-
-/**
- * The session id, if it can be worked out yet.
- *
- * `session.workspacePath` is the SDK's own answer and its basename is the id.
- * A command handler's `ctx.sessionId` is exact, so it wins when available.
- */
-export function resolveSessionId(session, ctx) {
-    if (typeof ctx?.sessionId === "string" && ctx.sessionId) return ctx.sessionId;
-    if (typeof session?.sessionId === "string" && session.sessionId) return session.sessionId;
-    const dir = session?.workspacePath;
-    if (typeof dir === "string" && dir) return basename(dir);
-    return null;
 }
 
 /**

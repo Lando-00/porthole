@@ -52,8 +52,8 @@ function format(result, root) {
     return lines.join("\n").trim();
 }
 
-export async function problems(args = {}, sessionSource = null) {
-    const root = await resolveSessionCwd(sessionSource);
+export async function problems(args = {}, sessionSource = null, ctx = null) {
+    const root = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "diagnostics",
         {
@@ -62,7 +62,7 @@ export async function problems(args = {}, sessionSource = null) {
             severities: Array.isArray(args.severities) ? args.severities : undefined,
             limit: args.limit,
         },
-        companionOptions(root, sessionSource),
+        companionOptions(root, sessionSource, { ctx }),
     );
 
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
@@ -71,7 +71,8 @@ export async function problems(args = {}, sessionSource = null) {
 
 export function toolHandlers(getSession = null) {
     return {
-        porthole_problems: async (args) => problems(args, getSession),
+        porthole_problems: async (args, invocation) =>
+            problems(args, getSession, invocation ?? null),
     };
 }
 

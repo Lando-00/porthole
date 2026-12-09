@@ -296,6 +296,58 @@ function bindExact(entries, kind, handlerMap, { wrap } = {}) {
     });
 }
 
+export function createCommandHandlers(getSession, deps = {}) {
+    const session = () => (typeof getSession === "function" ? getSession() : getSession);
+    return {
+        cops: (ctx) => deps.handleOpenSession(session(), ctx),
+        "open-session": (ctx) => deps.handleOpenSession(session(), ctx),
+        vsdiff: (ctx) => deps.handleVsDiff(session(), ctx),
+        goto: (ctx) => deps.handleGoto(session(), ctx),
+        annotate: (ctx) => deps.handleAnnotate(session(), ctx),
+        "annotate-clear": async (ctx) => session().log(await deps.clearAnnotations(session(), ctx)),
+        porthole: async (ctx) => {
+            const s = session();
+            switch (deps.subcommand(ctx.args)) {
+                case "help":
+                    return s.log(deps.help());
+                case "example":
+                    return s.log(await deps.example(s));
+                case "tours":
+                    return s.log(await deps.tours({}, s, ctx));
+                case "unknown":
+                    return s.log(deps.unknownSubcommand(ctx.args));
+                default:
+                    return deps.doctor(s, ctx);
+            }
+        },
+        problems: async (ctx) => {
+            const s = session();
+            return s.log(
+                await deps.problems({ scope: (ctx.args || "").trim() || "open" }, s, ctx),
+            );
+        },
+        "tour-exit": async (ctx) => session().log(await deps.exitTour(session(), ctx)),
+        reviews: async (ctx) => {
+            const s = session();
+            const [action, ...rest] = (ctx.args || "").trim().split(/\s+/).filter(Boolean);
+            if (!action) return s.log(await deps.review({ action: "list" }, () => s, ctx));
+            if (action === "load") {
+                return s.log(
+                    await deps.review({ action: "load", slug: rest[0] }, () => s, ctx),
+                );
+            }
+            if (action === "save") {
+                return s.log(
+                    await deps.review({ action: "save", title: rest.join(" ") }, () => s, ctx),
+                );
+            }
+            return s.log(
+                "porthole: usage - /reviews, /reviews load <name>, /reviews save <title>",
+            );
+        },
+    };
+}
+
 export function bindCommands(manifest, handlerMap, options = {}) {
     return bindExact(manifest?.commands, "commands", handlerMap, options);
 }

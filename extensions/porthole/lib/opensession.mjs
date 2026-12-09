@@ -21,7 +21,10 @@ import { launchEditor, resolveEditorTarget } from "./editor.mjs";
 import { projectRoot } from "./git.mjs";
 import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { classifyOwnership } from "./ownership.mjs";
+import { resolveSessionId, sessionPath as resolveSessionPath } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
+
+export { resolveSessionId, resolveSessionPath };
 
 // ---------------------------------------------------------------------------
 // Arguments
@@ -58,28 +61,6 @@ function sessionFolderFor(sessionId) {
     if (!sessionId) return null;
     const dir = join(copilotHome(), "session-state", sessionId);
     return existsSync(dir) ? dir : null;
-}
-
-/**
- * The session id, from whichever source has it.
- *
- * A command handler's `ctx.sessionId` is exact. A tool call has no ctx at all,
- * so it falls back to the SDK's own `session.workspacePath`, whose basename is
- * the id - otherwise the tool could never find the session folder.
- */
-export function resolveSessionId(session, ctx) {
-    if (typeof ctx?.sessionId === "string" && ctx.sessionId) return ctx.sessionId;
-    if (typeof session?.sessionId === "string" && session.sessionId) return session.sessionId;
-    const dir = session?.workspacePath;
-    if (typeof dir === "string" && dir) return basename(dir);
-    return null;
-}
-
-export function resolveSessionPath(session, ctx) {
-    if (typeof session?.workspacePath === "string" && session.workspacePath) {
-        return session.workspacePath;
-    }
-    return sessionFolderFor(resolveSessionId(session, ctx));
 }
 
 function windowSummary(companion) {

@@ -19,8 +19,8 @@ function normaliseChanges(changes, cwd) {
     });
 }
 
-export async function previewChanges(args, sessionSource) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function previewChanges(args, sessionSource, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const changes = normaliseChanges(args?.changes, cwd);
     if (changes.length === 0) return "porthole: no proposed changes were supplied.";
     if (changes.some((change) => !change.file || change.content === null)) {
@@ -31,7 +31,7 @@ export async function previewChanges(args, sessionSource) {
         "preview",
         { title: args?.title || "Proposed changes", changes },
         {
-            ...companionOptions(cwd, sessionSource),
+            ...companionOptions(cwd, sessionSource, { ctx }),
             timeoutMs: MAX_WAIT_MS,
         },
     );
@@ -48,7 +48,8 @@ export async function previewChanges(args, sessionSource) {
 
 export function toolHandlers(getSession) {
     return {
-        porthole_preview_changes: (args) => previewChanges(args, getSession),
+        porthole_preview_changes: (args, invocation) =>
+            previewChanges(args, getSession, invocation ?? null),
     };
 }
 

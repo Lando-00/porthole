@@ -707,10 +707,10 @@ export function formatChanges(model) {
         : `porthole: the ${files.length}-file inventory exceeds the model-output budget. No complete inventory is shown; inspect Git directly.`;
 }
 
-export async function changes(args = {}, getSession = null, deps = {}) {
+export async function changes(args = {}, getSession = null, deps = {}, ctx = null) {
     const effectiveDeps = deps.cwd
         ? deps
-        : { ...deps, cwd: await resolveSessionCwd(getSession) };
+        : { ...deps, cwd: await resolveSessionCwd(getSession, { ctx }) };
     try { return formatChanges(await collectChanges(args, effectiveDeps)); }
     catch (error) {
         if (!(error instanceof EvidenceError)) throw error;
@@ -720,7 +720,7 @@ export async function changes(args = {}, getSession = null, deps = {}) {
 
 export function toolHandlers(getSession = null) {
     return {
-        porthole_changes: (args) => changes(args, getSession),
+        porthole_changes: (args, invocation) => changes(args, getSession, {}, invocation ?? null),
     };
 }
 

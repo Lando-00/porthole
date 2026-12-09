@@ -61,8 +61,9 @@ export async function annotate(
     { title, clearExisting, annotations, focus },
     cwd = null,
     sessionSource = null,
+    ctx = null,
 ) {
-    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(sessionSource));
+    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(sessionSource, { ctx }));
     const entries = [];
     const missing = [];
 
@@ -95,7 +96,7 @@ export async function annotate(
             focus: Number.isInteger(focus) ? focus : 0,
             annotations: entries,
         },
-        companionOptions(dirname(entries[0].file), sessionSource),
+        companionOptions(dirname(entries[0].file), sessionSource, { ctx }),
     );
 
     if (!result.ok) return withDeliveryNotes(result, `porthole: could not annotate - ${explain(result)}`);
@@ -110,12 +111,12 @@ export async function annotate(
     );
 }
 
-export async function clearAnnotations(sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function clearAnnotations(sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "annotate-clear",
         null,
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     return withDeliveryNotes(result, result.ok
         ? "porthole: cleared all annotations."
@@ -161,14 +162,14 @@ export function parseTarget(raw, cwd = process.cwd()) {
  * one begins and ends; a definition scan in the companion covers the case where
  * the language server has not warmed up.
  */
-export async function goto(session, raw, message, cwd = null) {
-    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(session));
+export async function goto(session, raw, message, cwd = null, ctx = null) {
+    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(session, { ctx }));
     const target = parseTarget(raw, effectiveCwd);
     if (!target) {
         return "porthole: usage - /goto <file>[:line[:col]], <file>:<start>-<end>, or a symbol name";
     }
 
-    if (target.kind === "symbol") return gotoSymbol(session, target.query, message, effectiveCwd);
+    if (target.kind === "symbol") return gotoSymbol(session, target.query, message, effectiveCwd, ctx);
 
     const file = resolveFile(target.file, effectiveCwd);
     if (!file) return `porthole: file not found - ${target.file}`;
@@ -189,13 +190,14 @@ export async function goto(session, raw, message, cwd = null) {
                 },
                 effectiveCwd,
                 session,
+                ctx,
             );
         }
 
         const result = await callCompanion(
             "reveal",
             { file, start: target.startLine, end: target.endLine },
-            companionOptions(dirname(file), session),
+            companionOptions(dirname(file), session, { ctx }),
         );
         if (result.ok) {
             return withDeliveryNotes(result, `porthole: highlighted ${short(file, effectiveCwd)} lines ${result.startLine}-${result.endLine}.`);
@@ -222,7 +224,7 @@ export async function goto(session, raw, message, cwd = null) {
             start: target.kind === "point" ? target.startLine : 1,
             end: target.kind === "point" ? target.startLine : 1,
         },
-        companionOptions(dirname(file), session),
+        companionOptions(dirname(file), session, { ctx }),
     );
     if (revealed.ok) {
         return withDeliveryNotes(revealed, `porthole: opened ${short(file, effectiveCwd)}${position}.`);
@@ -237,11 +239,12 @@ export async function goto(session, raw, message, cwd = null) {
     );
 }
 
-async function gotoSymbol(session, query, message, cwd) {
+async function gotoSymbol(session, query, message, cwd, ctx = null) {
     const result = await callCompanion(
         "symbol",
         { query, message: message || undefined, severity: "info" },
         companionOptions(cwd, session, {
+            ctx,
             timeoutMs: Math.max(config().companionTimeoutMs, 6000),
         }),
     );
@@ -289,8 +292,10 @@ function short(file, cwd) {
 
 export function toolHandlers(getSession) {
     return {
-        porthole_annotate: async (args) => annotate(args, undefined, getSession),
-        porthole_goto: async (args) => goto(getSession(), args.target, args.message),
+        porthole_annotate: async (args, invocation) =>
+            annotate(args, undefined, getSession, invocation ?? null),
+        porthole_goto: async (args, invocation) =>
+            goto(getSession(), args.target, args.message, null, invocation ?? null),
     };
 }
 

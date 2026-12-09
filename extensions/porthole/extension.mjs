@@ -50,7 +50,13 @@ import { exitTour, tours, toolHandlers as tourToolHandlers } from "./lib/tour.mj
 import { review, toolHandlers as reviewToolHandlers } from "./lib/reviews.mjs";
 import { openSession, parseArgs, toolHandlers as openSessionToolHandlers } from "./lib/opensession.mjs";
 import { toolHandlers as previewToolHandlers } from "./lib/preview.mjs";
-import { bindCommands, bindTools, loadManifest, mergeHandlerMaps } from "./lib/manifest.mjs";
+import {
+    bindCommands,
+    bindTools,
+    createCommandHandlers,
+    loadManifest,
+    mergeHandlerMaps,
+} from "./lib/manifest.mjs";
 import { git, projectRoot, isGitRepo } from "./lib/git.mjs";
 import { launchEditor, resolveEditorTarget } from "./lib/editor.mjs";
 import { notifyIfUpdateAvailable } from "./lib/update.mjs";
@@ -238,7 +244,7 @@ async function handleGoto(session, ctx) {
         );
         return;
     }
-    await session.log(await goto(session, raw));
+    await session.log(await goto(session, raw, undefined, null, ctx));
 }
 
 async function handleAnnotate(session, ctx) {
@@ -256,7 +262,7 @@ async function handleAnnotate(session, ctx) {
 
     const target = parseTarget(locator, cwd);
     if (!target || target.kind === "symbol") {
-        await session.log(await goto(session, locator, message, cwd));
+        await session.log(await goto(session, locator, message, cwd, ctx));
         return;
     }
 
@@ -281,6 +287,7 @@ async function handleAnnotate(session, ctx) {
             },
             cwd,
             session,
+            ctx,
         ),
     );
 }
@@ -299,48 +306,22 @@ const withToolPresence = (handler) => (args, invocation) => {
     return handler(args, invocation);
 };
 
-const commandHandlers = {
-    cops: (ctx) => handleOpenSession(session, ctx),
-    "open-session": (ctx) => handleOpenSession(session, ctx),
-    vsdiff: (ctx) => handleVsDiff(session, ctx),
-    goto: (ctx) => handleGoto(session, ctx),
-    annotate: (ctx) => handleAnnotate(session, ctx),
-    "annotate-clear": async () => session.log(await clearAnnotations(session)),
-    porthole: async (ctx) => {
-        switch (subcommand(ctx.args)) {
-            case "help":
-                return session.log(help());
-            case "example":
-                return session.log(await example(session));
-            case "tours":
-                return session.log(await tours({}, session));
-            case "unknown":
-                return session.log(unknownSubcommand(ctx.args));
-            default:
-                return doctor(session, ctx);
-        }
-    },
-    problems: async (ctx) =>
-        session.log(
-            await problems({ scope: (ctx.args || "").trim() || "open" }, session),
-        ),
-    "tour-exit": async () => session.log(await exitTour(session)),
-    reviews: async (ctx) => {
-        const [action, ...rest] = (ctx.args || "").trim().split(/\s+/).filter(Boolean);
-        if (!action) return session.log(await review({ action: "list" }, () => session));
-        if (action === "load") {
-            return session.log(
-                await review({ action: "load", slug: rest[0] }, () => session),
-            );
-        }
-        if (action === "save") {
-            return session.log(
-                await review({ action: "save", title: rest.join(" ") }, () => session),
-            );
-        }
-        return session.log("porthole: usage - /reviews, /reviews load <name>, /reviews save <title>");
-    },
-};
+const commandHandlers = createCommandHandlers(() => session, {
+    handleOpenSession,
+    handleVsDiff,
+    handleGoto,
+    handleAnnotate,
+    clearAnnotations,
+    subcommand,
+    help,
+    example,
+    tours,
+    unknownSubcommand,
+    doctor,
+    problems,
+    exitTour,
+    review,
+});
 
 const toolHandlerMap = mergeHandlerMaps([
     portholeToolHandlers(() => session),

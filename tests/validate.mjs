@@ -13,6 +13,7 @@ import {
     READ_ONLY_TOOLS,
     bindCommands,
     bindTools,
+    createCommandHandlers,
     loadManifest,
     mergeHandlerMaps,
     readManifestSource,
@@ -204,176 +205,6 @@ check("every skill's name matches its directory", () => {
     return `${skills().length} skills`;
 });
 
-function extractTopLevelObjectKeys(source, anchorPattern) {
-    const match = anchorPattern.exec(source);
-    if (!match) throw new Error("could not locate commandHandlers object literal in extension.mjs");
-    let i = match.index + match[0].length;
-    const len = source.length;
-    const keys = [];
-    const seen = new Set();
-    let depth = 1;
-    let expectKey = true;
-    let prevSignificant = "{";
-
-    const skipComment = () => {
-        if (source[i] === "/" && source[i + 1] === "/") {
-            i += 2;
-            while (i < len && source[i] !== "\n") i += 1;
-            return true;
-        }
-        if (source[i] === "/" && source[i + 1] === "*") {
-            i += 2;
-            while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
-            i += 2;
-            return true;
-        }
-        return false;
-    };
-
-    const skipWhitespaceAndComments = () => {
-        while (i < len) {
-            if (/\s/.test(source[i])) i += 1;
-            else if (!skipComment()) break;
-        }
-    };
-
-    const readString = (quote) => {
-        let out = "";
-        i += 1;
-        while (i < len) {
-            const ch = source[i];
-            if (ch === "\\") {
-                out += source[i + 1] ?? "";
-                i += 2;
-                continue;
-            }
-            i += 1;
-            if (ch === quote) return out;
-            out += ch;
-        }
-        throw new Error("unterminated string literal in commandHandlers");
-    };
-
-    const skipRegex = () => {
-        let inClass = false;
-        i += 1;
-        while (i < len) {
-            const ch = source[i++];
-            if (ch === "\\") {
-                i += 1;
-            } else if (ch === "[") {
-                inClass = true;
-            } else if (ch === "]") {
-                inClass = false;
-            } else if (ch === "/" && !inClass) {
-                while (i < len && /[a-z]/i.test(source[i])) i += 1;
-                return;
-            }
-        }
-    };
-
-    const skipTemplate = () => {
-        i += 1;
-        while (i < len) {
-            const ch = source[i];
-            if (ch === "\\") {
-                i += 2;
-            } else if (ch === "`") {
-                i += 1;
-                return;
-            } else if (ch === "$" && source[i + 1] === "{") {
-                i += 2;
-                skipBalancedBraces();
-            } else {
-                i += 1;
-            }
-        }
-    };
-
-    const skipBalancedBraces = () => {
-        let braceDepth = 1;
-        while (i < len && braceDepth > 0) {
-            if (skipComment()) continue;
-            const ch = source[i];
-            if (ch === "'" || ch === '"') readString(ch);
-            else if (ch === "`") skipTemplate();
-            else if (ch === "{") {
-                braceDepth += 1;
-                i += 1;
-            } else if (ch === "}") {
-                braceDepth -= 1;
-                i += 1;
-            } else {
-                i += 1;
-            }
-        }
-    };
-
-    while (i < len && depth > 0) {
-        skipWhitespaceAndComments();
-        if (i >= len) break;
-
-        if (depth === 1 && expectKey) {
-            if (source[i] === "}") {
-                depth = 0;
-                break;
-            }
-            let key;
-            if (source[i] === '"' || source[i] === "'") {
-                key = readString(source[i]);
-            } else {
-                const start = i;
-                while (i < len && /[A-Za-z0-9_$]/.test(source[i])) i += 1;
-                key = source.slice(start, i);
-            }
-            if (!key) throw new Error(`unexpected token in commandHandlers at offset ${i}`);
-            skipWhitespaceAndComments();
-            if (source[i] !== ":" && source[i] !== "(") {
-                throw new Error(`expected ':' after commandHandlers key '${key}'`);
-            }
-            if (seen.has(key)) {
-                throw new Error(`duplicate command handler '${key}' in extension.mjs`);
-            }
-            seen.add(key);
-            keys.push(key);
-            expectKey = false;
-            prevSignificant = source[i];
-            if (source[i] === ":") i += 1;
-            continue;
-        }
-
-        const ch = source[i];
-        if (ch === "'" || ch === '"') {
-            readString(ch);
-            prevSignificant = ch;
-        } else if (ch === "`") {
-            skipTemplate();
-            prevSignificant = ch;
-        } else if (ch === "/" && "(=:,[!&|?{;".includes(prevSignificant)) {
-            skipRegex();
-            prevSignificant = "/";
-        } else if (ch === "{" || ch === "(" || ch === "[") {
-            depth += 1;
-            prevSignificant = ch;
-            i += 1;
-        } else if (ch === "}" || ch === ")" || ch === "]") {
-            depth -= 1;
-            prevSignificant = ch;
-            i += 1;
-        } else if (ch === "," && depth === 1) {
-            expectKey = true;
-            prevSignificant = ch;
-            i += 1;
-        } else {
-            prevSignificant = ch;
-            i += 1;
-        }
-    }
-
-    if (depth !== 0) throw new Error("unterminated commandHandlers object literal in extension.mjs");
-    return keys;
-}
-
 check("dormant extension.json manifest is valid", () => {
     const { rawBytes, manifest } = readManifestSource();
     validateManifest(manifest, { rawBytes });
@@ -408,18 +239,19 @@ check("extension.json tools match all 7 tool modules bidirectionally", () => {
     return `${bound.length} tools bound with zero drift`;
 });
 
-check("extension.json commands match extension.mjs commandHandlers bidirectionally", () => {
+check("extension.json commands match the command handler registry bidirectionally", () => {
     const manifest = loadManifest();
     const ext = readFileSync(join(ROOT, "extensions/porthole/extension.mjs"), "utf8");
+    if (!ext.includes("createCommandHandlers(")) {
+        throw new Error("extension.mjs must build commands through createCommandHandlers(");
+    }
     if (!ext.includes("bindCommands(")) {
         throw new Error("extension.mjs must bind commands through bindCommands(");
     }
     if (!ext.includes("bindTools(")) {
         throw new Error("extension.mjs must bind tools through bindTools(");
     }
-    const keys = extractTopLevelObjectKeys(ext, /\bconst\s+commandHandlers\s*=\s*\{/);
-    const handlerMap = Object.fromEntries(keys.map((name) => [name, () => {}]));
-    const bound = bindCommands(manifest, handlerMap);
+    const bound = bindCommands(manifest, createCommandHandlers(() => null));
     return `${bound.length} commands bound with zero drift`;
 });
 

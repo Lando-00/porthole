@@ -130,7 +130,7 @@ function describeFindings(review, resolution) {
     return lines.join("\n");
 }
 
-export async function review(args = {}, getSession = null) {
+export async function review(args = {}, getSession = null, ctx = null) {
     const action = args.action || "list";
 
     if (action === "list") {
@@ -138,18 +138,18 @@ export async function review(args = {}, getSession = null) {
             listReviews({
                 repo: args.repo,
                 limit: args.limit,
-                currentSessionPath: sessionPath(getSession),
+                currentSessionPath: sessionPath(getSession, ctx),
             }),
         );
     }
 
-    const root = await resolveSessionCwd(getSession);
+    const root = await resolveSessionCwd(getSession, { ctx });
 
     if (action === "save") {
         const result = await callCompanion(
             "review-save",
             { slug: args.slug, title: args.title },
-            companionOptions(root, getSession),
+            companionOptions(root, getSession, { ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(result,
@@ -173,7 +173,7 @@ export async function review(args = {}, getSession = null) {
         const result = await callCompanion(
             "review-load",
             { slug: args.slug, file: args.file },
-            companionOptions(root, getSession),
+            companionOptions(root, getSession, { ctx }),
         );
         if (result.ok) {
             return withDeliveryNotes(result, describeFindings(result.result.review, result.result.resolution));
@@ -184,7 +184,7 @@ export async function review(args = {}, getSession = null) {
         if (result.reason === "absent") {
             const match = listReviews({
                 limit: 200,
-                currentSessionPath: sessionPath(getSession),
+                currentSessionPath: sessionPath(getSession, ctx),
             }).find((r) => r.slug === args.slug);
             if (match) return describeFindings(match, null) + openNote;
         }
@@ -195,7 +195,7 @@ export async function review(args = {}, getSession = null) {
         const result = await callCompanion(
             "review-delete",
             { slug: args.slug },
-            companionOptions(root, getSession),
+            companionOptions(root, getSession, { ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         if (result.cancelled || result.deleted === false) {
@@ -207,12 +207,12 @@ export async function review(args = {}, getSession = null) {
     return `porthole: unknown action '${action}' - use list, save, load or delete.`;
 }
 
-async function discoverReviews(args = {}, getSession = null) {
-    const cwd = await resolveSessionCwd(getSession);
+async function discoverReviews(args = {}, getSession = null, ctx = null) {
+    const cwd = await resolveSessionCwd(getSession, { ctx });
     const result = await callCompanion(
         "review-discover",
         { repo: args.repo, sourceSessionId: args.sourceSessionId, limit: args.limit },
-        companionOptions(cwd, getSession),
+        companionOptions(cwd, getSession, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     const reviews = result.result?.reviews || [];
@@ -224,8 +224,8 @@ async function discoverReviews(args = {}, getSession = null) {
     ).join("\n"));
 }
 
-async function importSavedReview(args = {}, getSession = null) {
-    const cwd = await resolveSessionCwd(getSession);
+async function importSavedReview(args = {}, getSession = null, ctx = null) {
+    const cwd = await resolveSessionCwd(getSession, { ctx });
     const result = await callCompanion(
         "review-import",
         {
@@ -234,7 +234,7 @@ async function importSavedReview(args = {}, getSession = null) {
             targetSlug: args.targetSlug,
             replace: args.replace === true,
         },
-        companionOptions(cwd, getSession),
+        companionOptions(cwd, getSession, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.imported === false) {
@@ -245,9 +245,11 @@ async function importSavedReview(args = {}, getSession = null) {
 
 export function toolHandlers(getSession = null) {
     return {
-        porthole_review: async (args) => review(args, getSession),
-        porthole_review_discover: async (args) => discoverReviews(args, getSession),
-        porthole_review_import: async (args) => importSavedReview(args, getSession),
+        porthole_review: async (args, invocation) => review(args, getSession, invocation ?? null),
+        porthole_review_discover: async (args, invocation) =>
+            discoverReviews(args, getSession, invocation ?? null),
+        porthole_review_import: async (args, invocation) =>
+            importSavedReview(args, getSession, invocation ?? null),
     };
 }
 
