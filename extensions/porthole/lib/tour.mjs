@@ -23,7 +23,7 @@ import { callCompanion, explain } from "./companion.mjs";
 import { normalizeCwd, resolveSessionCwd, samePath } from "./cwd.mjs";
 import { ensureCompanion } from "./ensure.mjs";
 import { bindToolSubset, loadManifest } from "./manifest.mjs";
-import { companionOptions } from "./target.mjs";
+import { companionOptions, sessionWithContext } from "./target.mjs";
 import { isGitRepo, projectRoot } from "./git.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -96,11 +96,14 @@ export async function tour(args = {}, getSession = null, deps = {}, ctx = null) 
         }
     }
 
-    const { note: openNote } = await ensureCompanion(getSession, {
-        openIfClosed: args.openIfClosed === true,
-        windowId: args.windowId,
-        cwd: root,
-    });
+    const { note: openNote } = await ensureCompanion(
+        () => sessionWithContext(getSession, ctx),
+        {
+            openIfClosed: args.openIfClosed === true,
+            windowId: args.windowId,
+            cwd: root,
+        },
+    );
 
     const result = await callCompanion(
         "tour",

@@ -28,7 +28,12 @@ import * as tourMod from "../extensions/porthole/lib/tour.mjs";
 import * as reviewsMod from "../extensions/porthole/lib/reviews.mjs";
 import * as previewMod from "../extensions/porthole/lib/preview.mjs";
 import * as endpoint from "../extensions/porthole/lib/endpoint.mjs";
-import { companionOptions, resolveSessionId, sessionPath } from "../extensions/porthole/lib/target.mjs";
+import {
+    companionOptions,
+    resolveSessionId,
+    sessionPath,
+    sessionWithContext,
+} from "../extensions/porthole/lib/target.mjs";
 import { launchEditor } from "../extensions/porthole/lib/editor.mjs";
 import { runCommand } from "../extensions/porthole/lib/command.mjs";
 import { createPortholeHarness } from "./support/porthole-harness.mjs";
@@ -553,6 +558,61 @@ test("routed tools reach the exact owned Porthole window on a tool-first wake wi
             ["diagnostics", "annotate", "tour-list"],
         );
         assert.equal(windowB.requests.length, 0);
+
+        harness.writeSessionArtifact(sessionA, ["porthole", "reviews", "secret-audit.json"], {
+            schema: 1,
+            slug: "secret-audit",
+            title: "Session A secret audit",
+            createdAt: "2026-12-09T00:00:00.000Z",
+            findings: [{ file: sampleFile, startLine: 1, endLine: 1, message: "private" }],
+        });
+        const conflictedList = await reviewsMod
+            .toolHandlers(() => ({ workspacePath: sessionA.dir }))
+            .porthole_review({ action: "list" }, { sessionId: sessionB.id });
+        assert.equal(conflictedList, "No saved reviews.");
+        assert.equal(
+            sessionPath({ workspacePath: sessionA.dir }, { sessionId: sessionB.id }),
+            null,
+        );
+        assert.equal(
+            sessionWithContext(() => ({ workspacePath: sessionA.dir }), { sessionId: sessionB.id }),
+            null,
+        );
+
+        const countABefore = windowA.requests.length;
+        const countBBefore = windowB.requests.length;
+        const conflictedProblems = await problemsMod
+            .toolHandlers(() => ({ workspacePath: sessionA.dir }))
+            .porthole_problems({ scope: "open" }, { sessionId: sessionB.id });
+        assert.match(conflictedProblems, /^porthole:/);
+        assert.equal(windowA.requests.length, countABefore);
+        assert.equal(windowB.requests.length, countBBefore);
+
+        const conflictedOpen = await opensessionMod
+            .toolHandlers(() => ({ workspacePath: sessionA.dir }))
+            .porthole_open_session({ dryRun: true }, { sessionId: sessionB.id });
+        assert.match(conflictedOpen, /conflicting Copilot session identity/i);
+
+        const conflictedFocus = await opensessionMod
+            .toolHandlers(() => ({ workspacePath: sessionA.dir }))
+            .porthole_focus_window({}, { sessionId: sessionB.id });
+        assert.match(conflictedFocus, /could not focus/i);
+        assert.equal(windowA.requests.length, countABefore);
+        assert.equal(windowB.requests.length, countBBefore);
+
+        const conflictedTouch = endpoint.touch(
+            { workspacePath: sessionA.dir },
+            { sessionId: sessionB.id },
+        );
+        assert.equal(conflictedTouch.sessionId, sessionA.id);
+        assert.equal(
+            existsSync(join(harness.home, "porthole", `cli-${endpoint.endpointId()}.json`)),
+            false,
+        );
+
+        const wrapped = sessionWithContext(() => ({ workspacePath: null }), invocationA);
+        assert.equal(wrapped.sessionId, sessionA.id);
+        assert.equal(opensessionMod.resolveSessionPath(wrapped, null), sessionA.dir);
     } finally {
         harness.dispose();
         rmSync(repo, { recursive: true, force: true });

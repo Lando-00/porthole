@@ -16,7 +16,7 @@ import { resolveSessionCwd } from "./cwd.mjs";
 import { ensureCompanion } from "./ensure.mjs";
 import { copilotHome } from "./config.mjs";
 import { bindToolSubset, loadManifest } from "./manifest.mjs";
-import { companionOptions, sessionPath } from "./target.mjs";
+import { companionOptions, sessionPath, sessionWithContext } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
 const SCHEMA = 1;
@@ -163,10 +163,13 @@ export async function review(args = {}, getSession = null, ctx = null) {
             return `porthole: '${args.slug}' is not a valid review name.`;
         }
 
-        const { note: openNote } = await ensureCompanion(getSession, {
-            openIfClosed: args.openIfClosed === true,
-            cwd: root,
-        });
+        const { note: openNote } = await ensureCompanion(
+            () => sessionWithContext(getSession, ctx),
+            {
+                openIfClosed: args.openIfClosed === true,
+                cwd: root,
+            },
+        );
 
         // The companion checks each finding against the code as it is now and
         // puts them on screen, so try it first.

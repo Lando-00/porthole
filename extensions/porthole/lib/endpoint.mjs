@@ -26,7 +26,7 @@ import {
 } from "./capabilities.mjs";
 import { normalizeCwd, resolveSessionCwdSync } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
-import { resolveSessionId } from "./target.mjs";
+import { hasSessionIdentityConflict, resolveSessionId } from "./target.mjs";
 
 export { resolveSessionId };
 
@@ -55,10 +55,11 @@ function presencePath() {
  * Used by the doctor, which should report on the world rather than change it.
  */
 export function describe(session, ctx = null, extra = {}) {
-    const cwd = normalizeCwd(extra.cwd) || resolveSessionCwdSync(session, { ctx });
+    const safeCtx = hasSessionIdentityConflict(session, ctx) ? null : ctx;
+    const cwd = normalizeCwd(extra.cwd) || resolveSessionCwdSync(session, { ctx: safeCtx });
     return {
         endpointId: ENDPOINT_ID,
-        sessionId: resolveSessionId(session, ctx) || cached.sessionId,
+        sessionId: resolveSessionId(session, safeCtx) || cached.sessionId,
         sessionName: extra.sessionName ?? cached.sessionName,
         protocolLevel: CLI_PROTOCOL_LEVEL,
         capabilities: [...CLI_CAPABILITIES],
@@ -81,6 +82,9 @@ export function describe(session, ctx = null, extra = {}) {
  * as anything reveals it.
  */
 export function touch(session, ctx = null, extra = {}) {
+    if (hasSessionIdentityConflict(session, ctx)) {
+        return describe(session, null, extra);
+    }
     const sessionId = resolveSessionId(session, ctx) || cached.sessionId;
     cached = {
         sessionId,

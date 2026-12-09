@@ -21,7 +21,12 @@ import { launchEditor, resolveEditorTarget } from "./editor.mjs";
 import { projectRoot } from "./git.mjs";
 import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { classifyOwnership } from "./ownership.mjs";
-import { resolveSessionId, sessionPath as resolveSessionPath } from "./target.mjs";
+import {
+    companionOptions,
+    hasSessionIdentityConflict,
+    resolveSessionId,
+    sessionPath as resolveSessionPath,
+} from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
 export { resolveSessionId, resolveSessionPath };
@@ -281,6 +286,37 @@ export function planOpenSession(session, ctx, options = {}) {
     const cwd = normalizeCwd(options.cwd) || resolveSessionCwdSync(session, { ctx });
     const root = projectRoot(cwd);
     const projectName = basename(root);
+    if (hasSessionIdentityConflict(session, ctx)) {
+        return {
+            ok: false,
+            action: "refuse",
+            error:
+                "conflicting Copilot session identity between workspace and invocation; " +
+                "refusing to select or open a window",
+            cwd,
+            projectRoot: root,
+            projectName,
+            sessionId: null,
+            sessionFolder: null,
+            planFile: null,
+            revealPlanRequested,
+            revealPlan: false,
+            editor: {
+                command: null,
+                connected: false,
+                ideName: null,
+                reason: "conflict",
+                because: "session identity is conflicted",
+            },
+            mode,
+            companion: null,
+            candidates: [],
+            steps: [],
+            workspaceFile: null,
+            addFolder: null,
+            folders: null,
+        };
+    }
     const sessionId = resolveSessionId(session, ctx);
     const sessionFolder = sessionFolderFor(sessionId);
     const planFile = planFileFor(sessionFolder);
@@ -722,13 +758,11 @@ export function windows() {
 
 export async function focusWindow(options = {}, session = null, ctx = null) {
     const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session, { ctx }));
-    const sessionPath = resolveSessionPath(session, ctx);
-    const result = await callCompanion("focus", null, {
-        contextPath: cwd,
-        sessionId: resolveSessionId(session, ctx),
-        sessionPath,
-        windowId: options.windowId || null,
-    });
+    const result = await callCompanion(
+        "focus",
+        null,
+        companionOptions(cwd, session, { ctx, windowId: options.windowId || null }),
+    );
     if (!result.ok) {
         return withDeliveryNotes(result, `porthole: could not focus the window - ${result.error || result.reason}`);
     }

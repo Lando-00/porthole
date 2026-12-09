@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 
 export const MAX_MANIFEST_BYTES = 262_144;
 
+export const MANIFEST_SCHEMA_URL =
+    "https://raw.githubusercontent.com/microsoft/copilot-sdk/main/nodejs/extension-manifest.schema.json";
+
 export const TOOL_NAMESPACE = Object.freeze({
     name: "porthole",
     description:
@@ -112,8 +115,8 @@ export function validateManifest(manifest, { rawBytes } = {}) {
         );
     }
 
-    if (Object.hasOwn(manifest, "$schema") && !isNonEmptyString(manifest.$schema)) {
-        throw new Error("manifest.$schema must be a non-empty string");
+    if (Object.hasOwn(manifest, "$schema") && manifest.$schema !== MANIFEST_SCHEMA_URL) {
+        throw new Error(`manifest.$schema must be "${MANIFEST_SCHEMA_URL}"`);
     }
 
     if (Object.hasOwn(manifest, "canvases") && !Array.isArray(manifest.canvases)) {
