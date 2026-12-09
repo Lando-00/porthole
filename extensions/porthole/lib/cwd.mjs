@@ -30,8 +30,10 @@ export function normalizeCwd(value) {
         if (driveMatch) stripped = driveMatch[1];
     }
 
+    const isForwardUnc = process.platform === "win32" && /^\/\/[^/]+\/[^/]+/.test(stripped);
     const isWin =
         WIN_ABS_PATTERN.test(stripped) ||
+        isForwardUnc ||
         (!stripped.startsWith("/") && process.platform === "win32");
     const rules = isWin ? win32 : posix;
 

@@ -88,6 +88,10 @@ test("normalizeCwd strips Windows verbatim and UNC prefixes and normalizes slash
     assert.equal(normalizeCwd("\\\\?\\UNC\\server\\share\\dir\\"), "\\\\server\\share\\dir");
     assert.equal(normalizeCwd("//?/UNC/server/share/dir/"), "\\\\server\\share\\dir");
     assert.equal(normalizeCwd("\\\\?\\UNC\\server\\share\\"), "\\\\server\\share\\");
+    if (process.platform === "win32") {
+        assert.equal(normalizeCwd("//server/share/dir/"), "\\\\server\\share\\dir");
+        assert.equal(samePath("//server/share/dir", "\\\\SERVER\\share\\dir\\"), true);
+    }
 
     assert.equal(normalizeCwd("/tmp/repo/"), "/tmp/repo");
     assert.equal(normalizeCwd("/tmp/a/../b///"), "/tmp/b");

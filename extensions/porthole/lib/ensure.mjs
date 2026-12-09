@@ -14,7 +14,7 @@
 // `openSession`, and opensession.mjs already needs `callCompanion`.
 
 import { findCompanions, isCompanionInstalled } from "./companion.mjs";
-import { resolveSessionCwd } from "./cwd.mjs";
+import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
 import { openSession, planOpenSession, resolveSessionId, resolveSessionPath } from "./opensession.mjs";
 import { classifyOwnership } from "./ownership.mjs";
 
@@ -67,7 +67,7 @@ export async function ensureCompanion(getSession, options = {}) {
     // wrong thing. `explain()` already says the right thing for this case.
     if (!isCompanionInstalled()) return { opened: false, note: "" };
 
-    const cwd = await resolveSessionCwd(session);
+    const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session));
 
     // Plan before launching, because two of the three outcomes must not launch
     // at all and openSession reports both by *returning* a message rather than

@@ -164,6 +164,7 @@ export async function review(args = {}, getSession = null) {
 
         const { note: openNote } = await ensureCompanion(getSession, {
             openIfClosed: args.openIfClosed === true,
+            cwd: root,
         });
 
         // The companion checks each finding against the code as it is now and

@@ -98,6 +98,7 @@ export async function tour(args = {}, getSession = null, deps = {}) {
     const { note: openNote } = await ensureCompanion(getSession, {
         openIfClosed: args.openIfClosed === true,
         windowId: args.windowId,
+        cwd: root,
     });
 
     const result = await callCompanion(
