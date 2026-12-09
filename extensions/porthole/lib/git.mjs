@@ -7,10 +7,17 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 
+import { normalizeCwd } from "./cwd.mjs";
+
+function cleanCwd(cwd) {
+    if (cwd === undefined || cwd === null) return cwd;
+    return normalizeCwd(cwd) || cwd;
+}
+
 export function git(args, cwd) {
     try {
         return execFileSync("git", args, {
-            cwd,
+            cwd: cleanCwd(cwd),
             encoding: "utf8",
             stdio: ["ignore", "pipe", "ignore"],
         }).trim();
@@ -47,22 +54,24 @@ function cachedRoot(key) {
 }
 
 export function projectRoot(cwd) {
-    const key = resolve(cwd);
+    const dir = cleanCwd(cwd);
+    const key = resolve(dir);
     const cached = cachedRoot(key);
     if (cached) return cached;
 
-    const top = git(["rev-parse", "--show-toplevel"], cwd);
+    const top = git(["rev-parse", "--show-toplevel"], dir);
     if (!top) return key;
 
-    const root = resolve(top);
+    const root = resolve(normalizeCwd(top) || top);
     rootCache.set(key, { root, at: Date.now() });
     return root;
 }
 
 /** Memoised on the same terms as projectRoot, and for the same reason. */
 export function isGitRepo(cwd) {
-    if (cachedRoot(resolve(cwd))) return true;
-    return git(["rev-parse", "--git-dir"], cwd) !== null;
+    const dir = cleanCwd(cwd);
+    if (cachedRoot(resolve(dir))) return true;
+    return git(["rev-parse", "--git-dir"], dir) !== null;
 }
 
 export function currentBranch(cwd) {

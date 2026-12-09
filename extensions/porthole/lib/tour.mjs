@@ -15,11 +15,12 @@
 // almost nothing, and activate/close/delete/goto all take just an id - so
 // three tools, and the last four verbs share one.
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 
 import { EvidenceError, resolveComparison } from "./changes.mjs";
 import { callCompanion, explain } from "./companion.mjs";
+import { normalizeCwd, resolveSessionCwd, samePath } from "./cwd.mjs";
 import { ensureCompanion } from "./ensure.mjs";
 import { companionOptions } from "./target.mjs";
 import { isGitRepo, projectRoot } from "./git.mjs";
@@ -44,7 +45,7 @@ function resolveStep(step, root) {
 // --- creating ---------------------------------------------------------------
 
 export async function tour(args = {}, getSession = null, deps = {}) {
-    const root = process.cwd();
+    const root = normalizeCwd(deps.cwd) || (await resolveSessionCwd(getSession));
     const incoming = Array.isArray(args.steps) ? args.steps : [];
     if (incoming.length === 0) return "porthole: a tour needs at least one step.";
     if (incoming.length > MAX_STEPS) {
@@ -86,7 +87,7 @@ export async function tour(args = {}, getSession = null, deps = {}) {
         }
         if (resolved.unavailable) {
             comparisonNote = `\nNo Recorded comparison: ${resolved.unavailable}. Step diffs are unavailable for this Tour.`;
-        } else if (!sourceRepo || !sameDirectory(resolved.root, sourceRepo)) {
+        } else if (!sourceRepo || !samePath(resolved.root, sourceRepo)) {
             comparisonNote = "\nNo Recorded comparison: the comparison's repository is not this Tour's repository.";
         } else {
             const { kind, label, base, target, renames, renamesComplete, notes } = resolved;
@@ -97,6 +98,7 @@ export async function tour(args = {}, getSession = null, deps = {}) {
     const { note: openNote } = await ensureCompanion(getSession, {
         openIfClosed: args.openIfClosed === true,
         windowId: args.windowId,
+        cwd: root,
     });
 
     const result = await callCompanion(
@@ -174,18 +176,10 @@ export function describeComparison(comparison) {
     return `${comparison.label} (${shortOid(comparison.base)} -> ${to})`;
 }
 
-function sameDirectory(left, right) {
-    const canonical = (dir) => {
-        try { return realpathSync.native(dir); } catch { return resolve(dir); }
-    };
-    const a = canonical(left);
-    const b = canonical(right);
-    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
 // --- listing ----------------------------------------------------------------
 
 export async function tours(args = {}, sessionSource = null) {
+    const cwd = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "tour-list",
         {
@@ -194,7 +188,7 @@ export async function tours(args = {}, sessionSource = null) {
             repo: args.repo,
             limit: args.limit,
         },
-        companionOptions(process.cwd(), sessionSource, { windowId: args.windowId }),
+        companionOptions(cwd, sessionSource, { windowId: args.windowId }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -253,6 +247,7 @@ export async function tours(args = {}, sessionSource = null) {
 }
 
 export async function discoverTours(args = {}, sessionSource = null) {
+    const cwd = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "tour-discover",
         {
@@ -262,7 +257,7 @@ export async function discoverTours(args = {}, sessionSource = null) {
             limit: args.limit,
             includeLegacyCurrent: true,
         },
-        companionOptions(process.cwd(), sessionSource),
+        companionOptions(cwd, sessionSource),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -302,6 +297,7 @@ export async function discoverTours(args = {}, sessionSource = null) {
 }
 
 export async function importSavedTour(args = {}, sessionSource = null) {
+    const cwd = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "tour-import",
         {
@@ -310,7 +306,7 @@ export async function importSavedTour(args = {}, sessionSource = null) {
             targetTourId: args.targetTourId,
             replace: args.replace === true,
         },
-        companionOptions(process.cwd(), sessionSource),
+        companionOptions(cwd, sessionSource),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.imported === false) {
@@ -330,13 +326,14 @@ export async function importSavedTour(args = {}, sessionSource = null) {
 }
 
 export async function cleanupLegacyTour(args = {}, sessionSource = null) {
+    const cwd = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "tour-legacy-cleanup",
         {
             sourceSessionId: args.sourceSessionId,
             sourceTourId: args.sourceTourId,
         },
-        companionOptions(process.cwd(), sessionSource),
+        companionOptions(cwd, sessionSource),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.deleted === false) {
@@ -381,6 +378,8 @@ export async function manage(args = {}, sessionSource = null) {
         return "porthole: which tour? Call porthole_tours to see the ids.";
     }
 
+    const cwd = await resolveSessionCwd(sessionSource);
+
     if (action === "diff") {
         const result = await callCompanion(
             "tour-diff",
@@ -389,7 +388,7 @@ export async function manage(args = {}, sessionSource = null) {
                 step: Number.isInteger(args.step) ? args.step : undefined,
                 side: args.side === "target" ? "target" : "saved",
             },
-            companionOptions(process.cwd(), sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         const r = result.result || {};
@@ -408,7 +407,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-activate",
             { tourId, step: Number.isInteger(args.step) ? args.step : undefined },
-            companionOptions(process.cwd(), sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -437,7 +436,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-exit",
             tourId ? { tourId } : {},
-            companionOptions(process.cwd(), sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -451,7 +450,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-delete",
             { tourId },
-            companionOptions(process.cwd(), sessionSource),
+            companionOptions(cwd, sessionSource),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -464,7 +463,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-archive",
             { tourId, archived: action === "archive" },
-            companionOptions(process.cwd(), sessionSource),
+            companionOptions(cwd, sessionSource),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -480,10 +479,11 @@ export async function manage(args = {}, sessionSource = null) {
 
 /** The pre-library name, kept so /tour-exit keeps working. */
 export async function exitTour(sessionSource = null) {
+    const cwd = await resolveSessionCwd(sessionSource);
     const result = await callCompanion(
         "tour-exit",
         {},
-        companionOptions(process.cwd(), sessionSource),
+        companionOptions(cwd, sessionSource),
     );
     return withDeliveryNotes(
         result,
