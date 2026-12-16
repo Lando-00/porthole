@@ -1,0 +1,692 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/copilot-sdk/main/nodejs/extension-manifest.schema.json",
+  "schemaVersion": 1,
+  "initialization": "module",
+  "commands": [
+    {
+      "name": "cops",
+      "description": "Open this worktree + session in its own VS Code workspace. Reuses only this session's window. Args: dry-run, no-plan"
+    },
+    {
+      "name": "open-session",
+      "description": "Open this worktree + session in its own VS Code workspace. Reuses only this session's window. Args: dry-run, no-plan"
+    },
+    {
+      "name": "vsdiff",
+      "description": "Open diffs in VS Code: no args = uncommitted, or a commit, a range, 'staged', or two file paths"
+    },
+    {
+      "name": "goto",
+      "description": "Open a file in VS Code: /goto <file>[:line[:col]], <file>:<start>-<end> to highlight a range, or a symbol name"
+    },
+    {
+      "name": "annotate",
+      "description": "Annotate code in VS Code: /annotate <file>:<start>[-<end>] [message], or a symbol name"
+    },
+    {
+      "name": "annotate-clear",
+      "description": "Remove every porthole annotation from VS Code"
+    },
+    {
+      "name": "porthole",
+      "description": "porthole: /porthole help, /porthole example (see it on your own code), /porthole tours (the library), /porthole (diagnose)"
+    },
+    {
+      "name": "problems",
+      "description": "Show the errors and warnings VS Code is currently reporting: /problems [open|workspace]"
+    },
+    {
+      "name": "tour-exit",
+      "description": "Stop walking the active tour. It stays in the library"
+    },
+    {
+      "name": "reviews",
+      "description": "Saved review findings: /reviews (list), /reviews load <name>. Named 'reviews' because /review is built in"
+    }
+  ],
+  "tools": [
+    {
+      "name": "porthole_annotate",
+      "description": "Mark specific lines of code in the user's VS Code window with a short explanation. Use this whenever you are explaining, reviewing or diagnosing code the user can open: annotate the exact lines you are describing so they can see what you mean while they read your answer. Each annotation shows a coloured gutter icon and your message on hover. Annotations replace the previous set by default, so send one call per explanation with all of its ranges. Requires the porthole companion VS Code extension.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "A short label for this set, e.g. 'why the launch fails'."
+          },
+          "clearExisting": {
+            "type": "boolean",
+            "description": "Replace the current annotations (default true). Pass false to add to them."
+          },
+          "focus": {
+            "type": "integer",
+            "description": "Index of the annotation to scroll to. Defaults to the first."
+          },
+          "annotations": {
+            "type": "array",
+            "description": "The ranges to mark.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "description": "Path to the file, absolute or relative to the repository root."
+                },
+                "startLine": {
+                  "type": "integer",
+                  "description": "1-based first line."
+                },
+                "endLine": {
+                  "type": "integer",
+                  "description": "1-based last line. Defaults to startLine."
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "info",
+                    "warn",
+                    "error",
+                    "note"
+                  ],
+                  "description": "info for explanation, warn for a risk, error for a bug, note for an aside."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "What you want to say about these lines. Markdown is supported."
+                }
+              },
+              "required": [
+                "file",
+                "startLine"
+              ]
+            }
+          }
+        },
+        "required": [
+          "annotations"
+        ]
+      }
+    },
+    {
+      "name": "porthole_goto",
+      "description": "Open something in the user's VS Code window: a file, a line, a line range, or a symbol by name (a function, class or constant - porthole selects its whole body). Use this when you want the user looking at a specific piece of code while you talk about it. Pass a message to leave an annotation on it at the same time. Requires the porthole companion VS Code extension for range selection and symbol lookup.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "'src/app.ts', 'src/app.ts:42', 'src/app.ts:42:8', 'src/app.ts:42-90', or a symbol name such as 'handleGoto'."
+          },
+          "message": {
+            "type": "string",
+            "description": "Optional note to attach to the resolved range, shown on hover in the editor."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      }
+    },
+    {
+      "name": "porthole_open_session",
+      "description": "Open the user's project and their current Copilot session folder together in one VS Code workspace. Default mode 'auto' does the safe /cops behavior: reuse only a window already bound to this exact Copilot session, otherwise open a new window. Use mode 'new' when the user asks for separation. Use mode 'reuse' only when the user explicitly asks to use an unbound existing window. A window already bound to another Copilot session is refused, because one companion window cannot safely represent two sessions. If several windows exist, call porthole_windows, ask the user which one they mean, then pass its windowId; never guess. ONLY call this when the user has explicitly asked you to open, show or set up their session, workspace or editor. NEVER call it proactively, speculatively, or because it might be convenient: it takes over the user's screen by opening or re-arranging windows, which is disruptive if they did not ask for it. If you are unsure whether they want it, ask instead of calling. Use dryRun to describe what would happen without touching anything, which is always safe.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "dryRun": {
+            "type": "boolean",
+            "description": "Preview only: report the editor that would be used, whether an existing window would be reused, the paths involved and whether plan.md would open - without launching anything or writing any file. Default false."
+          },
+          "revealPlan": {
+            "type": "boolean",
+            "description": "Open the session's plan.md as the active editor when one exists. Default true. Set false if the user only wants the folders open."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "new",
+              "reuse"
+            ],
+            "description": "'auto' (default) reuses only this session's existing window, else opens a new one. 'new' forces a separate window. 'reuse' adds this project/session to one explicitly selected unbound window."
+          },
+          "windowId": {
+            "type": "string",
+            "description": "Exact id from porthole_windows. Use with mode 'reuse' when more than one window exists. Never invent or guess it."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_windows",
+      "description": "List the live VS Code windows running the porthole companion, including each window's stable id, workspace folders, and bound Copilot session. Call this when the user asks to reuse an existing window and more than one might match. Show the human-readable choices and ask the user which one they mean; then pass the selected windowId to porthole_open_session. This tool is read-only.",
+      "idempotent": true,
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "porthole_focus_window",
+      "description": "Focus the exact VS Code window bound to the current Copilot session without opening, reusing, or modifying any workspace. If the user selected a window from porthole_windows, pass its windowId. Never guess between multiple windows. ONLY call this when the user explicitly asks to focus, bring forward, or switch to a VS Code window because it deliberately changes their foreground context.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "windowId": {
+            "type": "string",
+            "description": "Optional exact id from porthole_windows. Omit it to target the window bound to the current Copilot session."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_problems",
+      "description": "Read the errors and warnings the user's VS Code is currently reporting - the real output of their language servers, linters and type checker. Call this before guessing at compile or lint errors, after making an edit to check whether it built cleanly, and when the user says something is broken without quoting the error. It sees what their editor sees, which may include problems no command-line build would surface. Requires the porthole companion VS Code extension.",
+      "idempotent": true,
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "open",
+              "workspace",
+              "file"
+            ],
+            "description": "'open' (default) covers the files on screen and is the most reliable, because the language server has definitely analysed those. 'workspace' covers everything analysed so far, which in a cold window may be very little. 'file' needs `file`."
+          },
+          "file": {
+            "type": "string",
+            "description": "Absolute path, required when scope is 'file'."
+          },
+          "severities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "error",
+                "warning",
+                "info",
+                "hint"
+              ]
+            },
+            "description": "Defaults to errors and warnings only."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum entries to return (default 100, max 500)."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_changes",
+      "description": "Read change evidence before a walkthrough of a PR, branch or recent edits. Small comparisons include candidate ranges; large ones return filenames and line counts so you can read the repository yourself. Historical/index ranges belong to that comparison, not necessarily current files. Read current saved code before publishing a Tour. Inspect reported omissions, unknown counts and incomplete collection; never equate an inventory with completed review. This is read-only and does not open an editor, stage, fetch or check out code.",
+      "idempotent": true,
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Branch (merge-base), commit, a..b/a...b, <commit>^! (that commit's own changes), staged, or uncommitted. Omit for automatic comparison selection."
+          },
+          "pr": {
+            "type": "integer",
+            "description": "Positive GitHub PR number, using gh. Mutually exclusive with since. An unavailable local PR revision yields labelled inventory, not a forced checkout."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum small-comparison candidates; default 60, max 200. Does not hide inventory files."
+          },
+          "includeAll": {
+            "type": "boolean",
+            "description": "Include generated/noise text candidate detail. All files remain accounted for; binaries remain metadata."
+          },
+          "merge": {
+            "type": "boolean",
+            "description": "Merge nearby non-deletion hunks; default true."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_tour",
+      "description": "Walk the user through code as an ordered, narrated tour in their VS Code window. Each step highlights a range and shows your narration in a CodeLens directly above it, with Next/Prev controls, so they follow the path at their own pace. Use this when explaining how something works across several places: a request's path through a system, why a bug happens, what a refactor will touch, or how to find your way around an unfamiliar module.\n\nMany tours can be loaded at once, and one is active. For a pull request or any change with several independent threads, create ONE TOUR PER THREAD - the auth path, the error handling, the migration - rather than one long tour. Call porthole_tours first so you extend the library instead of duplicating it.\n\nA step is a place worth stopping, not every mention of the subject. Order the steps the way you would narrate them aloud. Keep each narration short - it is read in a two-line lens, so say what is needed to understand this step and stop. Requires the porthole companion VS Code extension.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "What this walkthrough shows, e.g. 'how a request reaches the editor'. Used as the tour's name everywhere the user sees it."
+          },
+          "tourId": {
+            "type": "string",
+            "description": "A short slug identifying this tour, e.g. 'auth-path'. Derived from the title when omitted. Reuse an id to replace that tour."
+          },
+          "steps": {
+            "type": "array",
+            "description": "The steps, in the order the user should follow them.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "description": "Absolute path, or relative to the working directory."
+                },
+                "startLine": {
+                  "type": "integer",
+                  "description": "First line of this step, 1-based."
+                },
+                "endLine": {
+                  "type": "integer",
+                  "description": "Last line; defaults to startLine."
+                },
+                "stepTitle": {
+                  "type": "string",
+                  "description": "A few words naming this step, shown in the CodeLens and the sidebar."
+                },
+                "narration": {
+                  "type": "string",
+                  "description": "What you want to say about this step. Shown on hover and in the lens."
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "info",
+                    "warn",
+                    "error",
+                    "note"
+                  ],
+                  "description": "Styling only: info, warn, error or note."
+                }
+              },
+              "required": [
+                "file",
+                "startLine",
+                "stepTitle"
+              ]
+            }
+          },
+          "activate": {
+            "type": "boolean",
+            "description": "Start walking it immediately. Default true. Pass false when adding several tours at once, so you do not drag the user between files - then activate the one you want to talk about first."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Allow overwriting a tour that already has this id. Default true. Pass false to be told about a clash instead."
+          },
+          "openIfClosed": {
+            "type": "boolean",
+            "description": "Open an editor window if none is running. Default false. Only set this when the user has explicitly asked to be walked through something, e.g. the /walkthrough command - it takes over their screen, so never set it on a tour you decided to build yourself."
+          },
+          "windowId": {
+            "type": "string",
+            "description": "Optional owned Porthole window to present this Tour in. The target must be supplied again on follow-up calls; omitting it uses the primary."
+          },
+          "comparison": {
+            "type": "object",
+            "description": "The change this Tour explains, so the user can open a Step diff of old vs new code. Copy the value porthole_changes printed after 'pass comparison:'. Omit for Tours that explain code rather than a change.",
+            "properties": {
+              "since": {
+                "type": "string",
+                "description": "a..b, a...b, <commit>^!, a branch, uncommitted, or staged."
+              },
+              "pr": {
+                "type": "integer",
+                "description": "GitHub PR number whose commits exist locally."
+              },
+              "label": {
+                "type": "string",
+                "description": "Short human name, e.g. 'main...HEAD'."
+              }
+            }
+          }
+        },
+        "required": [
+          "steps"
+        ]
+      }
+    },
+    {
+      "name": "porthole_tours",
+      "description": "List this Copilot session's Tour Library in its Porthole window: which Tours are loaded, which one is active, and which session-owned Tours are saved but not yet loaded. Tours from other sessions are never included.\n\nCall this before creating a tour, so you add to the library instead of duplicating one already owned by this session.\n\nIt also reports how many steps have gone stale - moved, changed, or pointing at a file that no longer exists - so you can tell whether a tour still describes the current code before pointing the user at it. A tour with changed steps was written against older code and its narration may now be wrong; say so rather than walking them through it.",
+      "idempotent": true,
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "includeSteps": {
+            "type": "boolean",
+            "description": "Include each tour's steps and where they now point. Verbose; use when you need to reason about a specific tour's contents."
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "description": "Include archived Tours owned by this Copilot session. Default false."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Only tours saved against this repository path."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tours to return. Default 50."
+          },
+          "windowId": {
+            "type": "string",
+            "description": "Optional owned Porthole window whose loaded and active Tour state should be queried. Omitting it queries the primary."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_tour_discover",
+      "description": "Search Saved Tours owned by other Copilot sessions without loading them into the current Tour Library. This is the only cross-session Tour lookup. Results are read-only and include source session, repository, branch, dates and staleness. Use porthole_tour_import for a deliberate session-owned copy.",
+      "idempotent": true,
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Text matched against Tour id and title."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Only Tours saved for this repository path."
+          },
+          "sourceSessionId": {
+            "type": "string",
+            "description": "Only Tours from this source Copilot session."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum results. Default 50."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_tour_import",
+      "description": "Import one Tour found by Saved Tour Discovery as an independent copy owned by the current Copilot session. The copy records Tour Provenance and can never mutate the historical source. ID collisions derive a safe id unless the user explicitly requests replacement; replacement is confirmed in VS Code.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceSessionId": {
+            "type": "string",
+            "description": "Source session id from porthole_tour_discover."
+          },
+          "sourceTourId": {
+            "type": "string",
+            "description": "Source Tour id from porthole_tour_discover."
+          },
+          "targetTourId": {
+            "type": "string",
+            "description": "Optional preferred id for the Imported Tour."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Ask VS Code to confirm replacing a same-id current-session Tour. Default false."
+          }
+        },
+        "required": [
+          "sourceSessionId",
+          "sourceTourId"
+        ]
+      }
+    },
+    {
+      "name": "porthole_tour_cleanup_legacy",
+      "description": "Permanently delete one exact record that Saved Tour Discovery marked LEGACY COPY. VS Code shows the provenance evidence and requires confirmation. UNCERTAIN records are refused, and same-ID Tours elsewhere are never touched. Use only when the user explicitly asks to clean up that discovered copy.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceSessionId": {
+            "type": "string",
+            "description": "Claimed session id from Saved Tour Discovery."
+          },
+          "sourceTourId": {
+            "type": "string",
+            "description": "Exact LEGACY COPY Tour id from Saved Tour Discovery."
+          }
+        },
+        "required": [
+          "sourceSessionId",
+          "sourceTourId"
+        ]
+      }
+    },
+    {
+      "name": "porthole_tour_manage",
+      "description": "Switch, close, archive, unarchive or delete a Tour in this Copilot session's Porthole window, by id.\n\n  activate - make this the tour the user is walking, loading it from disk if needed from this session's Tour Library.\n  goto     - activate it and jump straight to a particular step.\n  close    - stop walking it. It stays in the library, in the Problems panel and on disk.\n  archive  - hide it durably from the default Tour Library while keeping it saved and searchable with porthole_tours includeArchived.\n  unarchive - return an archived Tour to the default Tour Library.\n  delete   - remove it from the library and from disk. Destructive; only when the user asks.\n  diff     - open the Step diff for a step of a Tour with a Recorded comparison: the native VS Code diff of what that change did to the step's file, beside the source. Does not move the Tour. The Tour must be loaded in that window.\n\nUse porthole_tours first to find the id. Close, Archive and Delete are distinct: prefer close for a pause, archive for durable decluttering, and delete only when the user wants the Tour permanently removed.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tourId": {
+            "type": "string",
+            "description": "The tour's id, as reported by porthole_tours."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "activate",
+              "goto",
+              "close",
+              "archive",
+              "unarchive",
+              "delete",
+              "diff"
+            ],
+            "description": "What to do with it. Defaults to activate."
+          },
+          "step": {
+            "type": "integer",
+            "description": "For 'goto' and 'diff': the step, 0-based. 'diff' defaults to the current step."
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "target"
+            ],
+            "description": "For 'diff': compare against the saved file (default) or the recorded target revision."
+          },
+          "windowId": {
+            "type": "string",
+            "description": "Optional owned Porthole window for activate, goto, close, or diff. It is rejected for archive, unarchive, and delete."
+          }
+        },
+        "required": [
+          "tourId"
+        ]
+      }
+    },
+    {
+      "name": "porthole_review",
+      "description": "Save the findings currently marked in the user's VS Code window as a named review, list this session's reviews, load one back, or delete one. Use 'save' after walking through problems you found, so the work is not lost when the session ends. Other sessions are available only through porthole_review_discover and porthole_review_import. Loading reports which findings still apply, because code moves and changes; discuss them with the user and create todos for the ones worth acting on. Requires the porthole companion VS Code extension to save.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "save",
+              "load",
+              "delete"
+            ],
+            "description": "What to do. Defaults to 'list'."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Short name for the review, e.g. 'launch-path-audit'. Required to load."
+          },
+          "title": {
+            "type": "string",
+            "description": "Human-readable title, used when saving."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Filter the list to one repository path."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reviews to list."
+          },
+          "openIfClosed": {
+            "type": "boolean",
+            "description": "When loading, open an editor window if none is running. Default false. Only set this when the user has explicitly asked to be shown the review - it takes over their screen."
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_review_discover",
+      "description": "Search Saved Reviews owned by other Copilot sessions without loading them. Results are read-only and include source session, repository, branch, dates and finding count.",
+      "idempotent": true,
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "sourceSessionId": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
+      "name": "porthole_review_import",
+      "description": "Import a discovered Saved Review as an independent current-session copy with provenance. Collisions derive a safe slug unless replacement is explicitly requested and confirmed in VS Code.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceSessionId": {
+            "type": "string"
+          },
+          "sourceSlug": {
+            "type": "string"
+          },
+          "targetSlug": {
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sourceSessionId",
+          "sourceSlug"
+        ]
+      }
+    },
+    {
+      "name": "porthole_preview_changes",
+      "description": "Preview proposed file changes as editable VS Code diffs before applying them. Use this when the user explicitly asks to review or approve changes before they are written, or when a risky/broad change deserves human inspection. Provide each file's complete proposed new content. The tool opens the exact window bound to this Copilot session, lets the user edit the PROPOSED side, and writes only after they click Apply reviewed changes. It refuses if a target changed or has unsaved edits while the preview was open.",
+      "namespace": {
+        "name": "porthole",
+        "description": "Session-aware VS Code visual bridge for walkthroughs, annotations, previews, diffs, reviews, and diagnostics"
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Short description of the proposed change set."
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "description": "Absolute path, or path relative to the CLI cwd."
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Complete proposed contents of the file."
+                }
+              },
+              "required": [
+                "file",
+                "content"
+              ]
+            }
+          }
+        },
+        "required": [
+          "changes"
+        ]
+      }
+    }
+  ]
+}

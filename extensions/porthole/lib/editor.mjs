@@ -9,6 +9,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
+import { stripElectronRunAsNode } from "./command.mjs";
 import { config, copilotHome } from "./config.mjs";
 
 export const isWindows = process.platform === "win32";
@@ -254,6 +255,7 @@ export function resolveEditorExe(launcherPath) {
  */
 export function launchEditor(session, command, args) {
     let child;
+    const env = stripElectronRunAsNode();
 
     if (isWindows) {
         const line = [command, ...args].map((a) => `"${a}"`).join(" ");
@@ -262,11 +264,13 @@ export function launchEditor(session, command, args) {
             stdio: ["ignore", "ignore", "pipe"],
             shell: true,
             windowsHide: true,
+            env,
         });
     } else {
         child = spawn(command, args, {
             detached: true,
             stdio: ["ignore", "ignore", "pipe"],
+            env,
         });
     }
 

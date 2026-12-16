@@ -16,6 +16,7 @@ import { config } from "./config.mjs";
 import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
 import { launchEditor, resolveEditorTarget } from "./editor.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
 import { companionOptions } from "./target.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -60,8 +61,9 @@ export async function annotate(
     { title, clearExisting, annotations, focus },
     cwd = null,
     sessionSource = null,
+    ctx = null,
 ) {
-    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(sessionSource));
+    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(sessionSource, { ctx }));
     const entries = [];
     const missing = [];
 
@@ -94,7 +96,7 @@ export async function annotate(
             focus: Number.isInteger(focus) ? focus : 0,
             annotations: entries,
         },
-        companionOptions(dirname(entries[0].file), sessionSource),
+        companionOptions(dirname(entries[0].file), sessionSource, { ctx }),
     );
 
     if (!result.ok) return withDeliveryNotes(result, `porthole: could not annotate - ${explain(result)}`);
@@ -109,12 +111,12 @@ export async function annotate(
     );
 }
 
-export async function clearAnnotations(sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function clearAnnotations(sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "annotate-clear",
         null,
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     return withDeliveryNotes(result, result.ok
         ? "porthole: cleared all annotations."
@@ -160,14 +162,14 @@ export function parseTarget(raw, cwd = process.cwd()) {
  * one begins and ends; a definition scan in the companion covers the case where
  * the language server has not warmed up.
  */
-export async function goto(session, raw, message, cwd = null) {
-    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(session));
+export async function goto(session, raw, message, cwd = null, ctx = null) {
+    const effectiveCwd = normalizeCwd(cwd) || (await resolveSessionCwd(session, { ctx }));
     const target = parseTarget(raw, effectiveCwd);
     if (!target) {
         return "porthole: usage - /goto <file>[:line[:col]], <file>:<start>-<end>, or a symbol name";
     }
 
-    if (target.kind === "symbol") return gotoSymbol(session, target.query, message, effectiveCwd);
+    if (target.kind === "symbol") return gotoSymbol(session, target.query, message, effectiveCwd, ctx);
 
     const file = resolveFile(target.file, effectiveCwd);
     if (!file) return `porthole: file not found - ${target.file}`;
@@ -188,13 +190,14 @@ export async function goto(session, raw, message, cwd = null) {
                 },
                 effectiveCwd,
                 session,
+                ctx,
             );
         }
 
         const result = await callCompanion(
             "reveal",
             { file, start: target.startLine, end: target.endLine },
-            companionOptions(dirname(file), session),
+            companionOptions(dirname(file), session, { ctx }),
         );
         if (result.ok) {
             return withDeliveryNotes(result, `porthole: highlighted ${short(file, effectiveCwd)} lines ${result.startLine}-${result.endLine}.`);
@@ -221,7 +224,7 @@ export async function goto(session, raw, message, cwd = null) {
             start: target.kind === "point" ? target.startLine : 1,
             end: target.kind === "point" ? target.startLine : 1,
         },
-        companionOptions(dirname(file), session),
+        companionOptions(dirname(file), session, { ctx }),
     );
     if (revealed.ok) {
         return withDeliveryNotes(revealed, `porthole: opened ${short(file, effectiveCwd)}${position}.`);
@@ -236,11 +239,12 @@ export async function goto(session, raw, message, cwd = null) {
     );
 }
 
-async function gotoSymbol(session, query, message, cwd) {
+async function gotoSymbol(session, query, message, cwd, ctx = null) {
     const result = await callCompanion(
         "symbol",
         { query, message: message || undefined, severity: "info" },
         companionOptions(cwd, session, {
+            ctx,
             timeoutMs: Math.max(config().companionTimeoutMs, 6000),
         }),
     );
@@ -286,107 +290,15 @@ function short(file, cwd) {
         : value;
 }
 
-// ---------------------------------------------------------------------------
-// Tool definitions
-// ---------------------------------------------------------------------------
+export function toolHandlers(getSession) {
+    return {
+        porthole_annotate: async (args, invocation) =>
+            annotate(args, undefined, getSession, invocation ?? null),
+        porthole_goto: async (args, invocation) =>
+            goto(getSession(), args.target, args.message, null, invocation ?? null),
+    };
+}
 
-/**
- * The descriptions are the whole interface for the model, so they say when to
- * use each tool rather than only what it does.
- *
- * `getSession` is a getter because the session object only exists once
- * joinSession has returned, and these definitions are its argument.
- */
 export function tools(getSession) {
-    return [
-        {
-            name: "porthole_annotate",
-            description:
-                "Mark specific lines of code in the user's VS Code window with a short explanation. " +
-                "Use this whenever you are explaining, reviewing or diagnosing code the user can " +
-                "open: annotate the exact lines you are describing so they can see what you mean " +
-                "while they read your answer. Each annotation shows a coloured gutter icon and " +
-                "your message on hover. Annotations replace the previous set by default, so send " +
-                "one call per explanation with all of its ranges. Requires the porthole companion " +
-                "VS Code extension.",
-            parameters: {
-                type: "object",
-                properties: {
-                    title: {
-                        type: "string",
-                        description: "A short label for this set, e.g. 'why the launch fails'.",
-                    },
-                    clearExisting: {
-                        type: "boolean",
-                        description:
-                            "Replace the current annotations (default true). Pass false to add to them.",
-                    },
-                    focus: {
-                        type: "integer",
-                        description: "Index of the annotation to scroll to. Defaults to the first.",
-                    },
-                    annotations: {
-                        type: "array",
-                        description: "The ranges to mark.",
-                        items: {
-                            type: "object",
-                            properties: {
-                                file: {
-                                    type: "string",
-                                    description:
-                                        "Path to the file, absolute or relative to the repository root.",
-                                },
-                                startLine: { type: "integer", description: "1-based first line." },
-                                endLine: {
-                                    type: "integer",
-                                    description: "1-based last line. Defaults to startLine.",
-                                },
-                                severity: {
-                                    type: "string",
-                                    enum: SEVERITIES,
-                                    description:
-                                        "info for explanation, warn for a risk, error for a bug, note for an aside.",
-                                },
-                                message: {
-                                    type: "string",
-                                    description:
-                                        "What you want to say about these lines. Markdown is supported.",
-                                },
-                            },
-                            required: ["file", "startLine"],
-                        },
-                    },
-                },
-                required: ["annotations"],
-            },
-            handler: async (args) => annotate(args, undefined, getSession),
-        },
-        {
-            name: "porthole_goto",
-            description:
-                "Open something in the user's VS Code window: a file, a line, a line range, or a " +
-                "symbol by name (a function, class or constant - porthole selects its whole body). " +
-                "Use this when you want the user looking at a specific piece of code while you " +
-                "talk about it. Pass a message to leave an annotation on it at the same time. " +
-                "Requires the porthole companion VS Code extension for range selection and symbol " +
-                "lookup.",
-            parameters: {
-                type: "object",
-                properties: {
-                    target: {
-                        type: "string",
-                        description:
-                            "'src/app.ts', 'src/app.ts:42', 'src/app.ts:42:8', 'src/app.ts:42-90', or a symbol name such as 'handleGoto'.",
-                    },
-                    message: {
-                        type: "string",
-                        description:
-                            "Optional note to attach to the resolved range, shown on hover in the editor.",
-                    },
-                },
-                required: ["target"],
-            },
-            handler: async (args) => goto(getSession(), args.target, args.message),
-        },
-    ];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }

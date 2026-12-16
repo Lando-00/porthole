@@ -22,7 +22,8 @@ import { EvidenceError, resolveComparison } from "./changes.mjs";
 import { callCompanion, explain } from "./companion.mjs";
 import { normalizeCwd, resolveSessionCwd, samePath } from "./cwd.mjs";
 import { ensureCompanion } from "./ensure.mjs";
-import { companionOptions } from "./target.mjs";
+import { bindToolSubset, loadManifest } from "./manifest.mjs";
+import { companionOptions, sessionWithContext } from "./target.mjs";
 import { isGitRepo, projectRoot } from "./git.mjs";
 import { withDeliveryNotes } from "./delivery-notes.mjs";
 
@@ -44,8 +45,8 @@ function resolveStep(step, root) {
 
 // --- creating ---------------------------------------------------------------
 
-export async function tour(args = {}, getSession = null, deps = {}) {
-    const root = normalizeCwd(deps.cwd) || (await resolveSessionCwd(getSession));
+export async function tour(args = {}, getSession = null, deps = {}, ctx = null) {
+    const root = normalizeCwd(deps.cwd) || (await resolveSessionCwd(getSession, { ctx }));
     const incoming = Array.isArray(args.steps) ? args.steps : [];
     if (incoming.length === 0) return "porthole: a tour needs at least one step.";
     if (incoming.length > MAX_STEPS) {
@@ -95,11 +96,14 @@ export async function tour(args = {}, getSession = null, deps = {}) {
         }
     }
 
-    const { note: openNote } = await ensureCompanion(getSession, {
-        openIfClosed: args.openIfClosed === true,
-        windowId: args.windowId,
-        cwd: root,
-    });
+    const { note: openNote } = await ensureCompanion(
+        () => sessionWithContext(getSession, ctx),
+        {
+            openIfClosed: args.openIfClosed === true,
+            windowId: args.windowId,
+            cwd: root,
+        },
+    );
 
     const result = await callCompanion(
         "tour",
@@ -112,7 +116,7 @@ export async function tour(args = {}, getSession = null, deps = {}) {
             sourceRepo,
             ...(recorded ? { comparison: recorded.comparison } : {}),
         },
-        companionOptions(root, getSession, { windowId: args.windowId }),
+        companionOptions(root, getSession, { windowId: args.windowId, ctx }),
     );
 
     if (!result.ok) {
@@ -178,8 +182,8 @@ export function describeComparison(comparison) {
 
 // --- listing ----------------------------------------------------------------
 
-export async function tours(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function tours(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-list",
         {
@@ -188,7 +192,7 @@ export async function tours(args = {}, sessionSource = null) {
             repo: args.repo,
             limit: args.limit,
         },
-        companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+        companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -246,8 +250,8 @@ export async function tours(args = {}, sessionSource = null) {
     return withDeliveryNotes(result, lines.join("\n"));
 }
 
-export async function discoverTours(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function discoverTours(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-discover",
         {
@@ -257,7 +261,7 @@ export async function discoverTours(args = {}, sessionSource = null) {
             limit: args.limit,
             includeLegacyCurrent: true,
         },
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -296,8 +300,8 @@ export async function discoverTours(args = {}, sessionSource = null) {
     return withDeliveryNotes(result, lines.join("\n"));
 }
 
-export async function importSavedTour(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function importSavedTour(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-import",
         {
@@ -306,7 +310,7 @@ export async function importSavedTour(args = {}, sessionSource = null) {
             targetTourId: args.targetTourId,
             replace: args.replace === true,
         },
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.imported === false) {
@@ -325,15 +329,15 @@ export async function importSavedTour(args = {}, sessionSource = null) {
     );
 }
 
-export async function cleanupLegacyTour(args = {}, sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function cleanupLegacyTour(args = {}, sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-legacy-cleanup",
         {
             sourceSessionId: args.sourceSessionId,
             sourceTourId: args.sourceTourId,
         },
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
     if (result.cancelled || result.deleted === false) {
@@ -361,7 +365,7 @@ function describeStaleness(s) {
 
 // --- activate / close / delete / goto ---------------------------------------
 
-export async function manage(args = {}, sessionSource = null) {
+export async function manage(args = {}, sessionSource = null, ctx = null) {
     const action = String(args.action || "activate");
     const tourId = String(args.tourId || "").trim();
     const presentationAction =
@@ -378,7 +382,7 @@ export async function manage(args = {}, sessionSource = null) {
         return "porthole: which tour? Call porthole_tours to see the ids.";
     }
 
-    const cwd = await resolveSessionCwd(sessionSource);
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
 
     if (action === "diff") {
         const result = await callCompanion(
@@ -388,7 +392,7 @@ export async function manage(args = {}, sessionSource = null) {
                 step: Number.isInteger(args.step) ? args.step : undefined,
                 side: args.side === "target" ? "target" : "saved",
             },
-            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         const r = result.result || {};
@@ -407,7 +411,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-activate",
             { tourId, step: Number.isInteger(args.step) ? args.step : undefined },
-            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
 
@@ -436,7 +440,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-exit",
             tourId ? { tourId } : {},
-            companionOptions(cwd, sessionSource, { windowId: args.windowId }),
+            companionOptions(cwd, sessionSource, { windowId: args.windowId, ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -450,7 +454,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-delete",
             { tourId },
-            companionOptions(cwd, sessionSource),
+            companionOptions(cwd, sessionSource, { ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -463,7 +467,7 @@ export async function manage(args = {}, sessionSource = null) {
         const result = await callCompanion(
             "tour-archive",
             { tourId, archived: action === "archive" },
-            companionOptions(cwd, sessionSource),
+            companionOptions(cwd, sessionSource, { ctx }),
         );
         if (!result.ok) return withDeliveryNotes(result, `porthole: ${explain(result)}`);
         return withDeliveryNotes(
@@ -478,12 +482,12 @@ export async function manage(args = {}, sessionSource = null) {
 }
 
 /** The pre-library name, kept so /tour-exit keeps working. */
-export async function exitTour(sessionSource = null) {
-    const cwd = await resolveSessionCwd(sessionSource);
+export async function exitTour(sessionSource = null, ctx = null) {
+    const cwd = await resolveSessionCwd(sessionSource, { ctx });
     const result = await callCompanion(
         "tour-exit",
         {},
-        companionOptions(cwd, sessionSource),
+        companionOptions(cwd, sessionSource, { ctx }),
     );
     return withDeliveryNotes(
         result,
@@ -493,272 +497,21 @@ export async function exitTour(sessionSource = null) {
     );
 }
 
-// --- the model-facing surface ------------------------------------------------
-
-const STEP_SCHEMA = {
-    type: "object",
-    properties: {
-        file: {
-            type: "string",
-            description: "Absolute path, or relative to the working directory.",
-        },
-        startLine: { type: "integer", description: "First line of this step, 1-based." },
-        endLine: { type: "integer", description: "Last line; defaults to startLine." },
-        stepTitle: {
-            type: "string",
-            description: "A few words naming this step, shown in the CodeLens and the sidebar.",
-        },
-        narration: {
-            type: "string",
-            description: "What you want to say about this step. Shown on hover and in the lens.",
-        },
-        severity: {
-            type: "string",
-            enum: ["info", "warn", "error", "note"],
-            description: "Styling only: info, warn, error or note.",
-        },
-    },
-    required: ["file", "startLine", "stepTitle"],
-};
+export function toolHandlers(getSession = null) {
+    return {
+        porthole_tour: async (args, invocation) => tour(args, getSession, {}, invocation ?? null),
+        porthole_tours: async (args, invocation) => tours(args, getSession, invocation ?? null),
+        porthole_tour_discover: async (args, invocation) =>
+            discoverTours(args, getSession, invocation ?? null),
+        porthole_tour_import: async (args, invocation) =>
+            importSavedTour(args, getSession, invocation ?? null),
+        porthole_tour_cleanup_legacy: async (args, invocation) =>
+            cleanupLegacyTour(args, getSession, invocation ?? null),
+        porthole_tour_manage: async (args, invocation) =>
+            manage(args, getSession, invocation ?? null),
+    };
+}
 
 export function tools(getSession = null) {
-    return [
-        {
-            name: "porthole_tour",
-            description:
-                "Walk the user through code as an ordered, narrated tour in their VS Code " +
-                "window. Each step highlights a range and shows your narration in a CodeLens " +
-                "directly above it, with Next/Prev controls, so they follow the path at their " +
-                "own pace. Use this when explaining how something works across several places: " +
-                "a request's path through a system, why a bug happens, what a refactor will " +
-                "touch, or how to find your way around an unfamiliar module.\n\n" +
-                "Many tours can be loaded at once, and one is active. For a pull request or " +
-                "any change with several independent threads, create ONE TOUR PER THREAD - the " +
-                "auth path, the error handling, the migration - rather than one long tour. " +
-                "Call porthole_tours first so you extend the library instead of duplicating it.\n\n" +
-                "A step is a place worth stopping, not every mention of the subject. Order the " +
-                "steps the way you would narrate them aloud. Keep each narration short - it is " +
-                "read in a two-line lens, so say what is needed to understand this step and " +
-                "stop. Requires the porthole companion VS Code extension.",
-            parameters: {
-                type: "object",
-                properties: {
-                    title: {
-                        type: "string",
-                        description:
-                            "What this walkthrough shows, e.g. 'how a request reaches the editor'. " +
-                            "Used as the tour's name everywhere the user sees it.",
-                    },
-                    tourId: {
-                        type: "string",
-                        description:
-                            "A short slug identifying this tour, e.g. 'auth-path'. Derived from " +
-                            "the title when omitted. Reuse an id to replace that tour.",
-                    },
-                    steps: {
-                        type: "array",
-                        description: "The steps, in the order the user should follow them.",
-                        items: STEP_SCHEMA,
-                    },
-                    activate: {
-                        type: "boolean",
-                        description:
-                            "Start walking it immediately. Default true. Pass false when adding " +
-                            "several tours at once, so you do not drag the user between files - " +
-                            "then activate the one you want to talk about first.",
-                    },
-                    replace: {
-                        type: "boolean",
-                        description:
-                            "Allow overwriting a tour that already has this id. Default true. " +
-                            "Pass false to be told about a clash instead.",
-                    },
-                    openIfClosed: {
-                        type: "boolean",
-                        description:
-                            "Open an editor window if none is running. Default false. Only set " +
-                            "this when the user has explicitly asked to be walked through " +
-                            "something, e.g. the /walkthrough command - it takes over their " +
-                            "screen, so never set it on a tour you decided to build yourself.",
-                    },
-                    windowId: {
-                        type: "string",
-                        description:
-                            "Optional owned Porthole window to present this Tour in. The target " +
-                            "must be supplied again on follow-up calls; omitting it uses the primary.",
-                    },
-                    comparison: {
-                        type: "object",
-                        description:
-                            "The change this Tour explains, so the user can open a Step diff of " +
-                            "old vs new code. Copy the value porthole_changes printed after " +
-                            "'pass comparison:'. Omit for Tours that explain code rather than a change.",
-                        properties: {
-                            since: {
-                                type: "string",
-                                description: "a..b, a...b, <commit>^!, a branch, uncommitted, or staged.",
-                            },
-                            pr: { type: "integer", description: "GitHub PR number whose commits exist locally." },
-                            label: { type: "string", description: "Short human name, e.g. 'main...HEAD'." },
-                        },
-                    },
-                },
-                required: ["steps"],
-            },
-            handler: async (args) => tour(args, getSession),
-        },
-
-        {
-            name: "porthole_tours",
-            description:
-                "List this Copilot session's Tour Library in its Porthole window: which Tours " +
-                "are loaded, which one is active, and which session-owned Tours are saved but " +
-                "not yet loaded. Tours from other sessions are never included.\n\n" +
-                "Call this before creating a tour, so you add to the library instead of " +
-                "duplicating one already owned by this session.\n\n" +
-                "It also reports how many steps have gone stale - moved, changed, or pointing " +
-                "at a file that no longer exists - so you can tell whether a tour still " +
-                "describes the current code before pointing the user at it. A tour with " +
-                "changed steps was written against older code and its narration may now be " +
-                "wrong; say so rather than walking them through it.",
-            parameters: {
-                type: "object",
-                properties: {
-                    includeSteps: {
-                        type: "boolean",
-                        description:
-                            "Include each tour's steps and where they now point. Verbose; use " +
-                            "when you need to reason about a specific tour's contents.",
-                    },
-                    includeArchived: {
-                        type: "boolean",
-                        description:
-                            "Include archived Tours owned by this Copilot session. Default false.",
-                    },
-                    repo: {
-                        type: "string",
-                        description: "Only tours saved against this repository path.",
-                    },
-                    limit: { type: "integer", description: "Maximum tours to return. Default 50." },
-                    windowId: {
-                        type: "string",
-                        description:
-                            "Optional owned Porthole window whose loaded and active Tour state " +
-                            "should be queried. Omitting it queries the primary.",
-                    },
-                },
-            },
-            handler: async (args) => tours(args, getSession),
-        },
-        {
-            name: "porthole_tour_discover",
-            description:
-                "Search Saved Tours owned by other Copilot sessions without loading them into " +
-                "the current Tour Library. This is the only cross-session Tour lookup. Results " +
-                "are read-only and include source session, repository, branch, dates and " +
-                "staleness. Use porthole_tour_import for a deliberate session-owned copy.",
-            parameters: {
-                type: "object",
-                properties: {
-                    query: { type: "string", description: "Text matched against Tour id and title." },
-                    repo: { type: "string", description: "Only Tours saved for this repository path." },
-                    sourceSessionId: { type: "string", description: "Only Tours from this source Copilot session." },
-                    limit: { type: "integer", description: "Maximum results. Default 50." },
-                },
-            },
-            handler: async (args) => discoverTours(args, getSession),
-        },
-        {
-            name: "porthole_tour_import",
-            description:
-                "Import one Tour found by Saved Tour Discovery as an independent copy owned by " +
-                "the current Copilot session. The copy records Tour Provenance and can never " +
-                "mutate the historical source. ID collisions derive a safe id unless the user " +
-                "explicitly requests replacement; replacement is confirmed in VS Code.",
-            parameters: {
-                type: "object",
-                properties: {
-                    sourceSessionId: { type: "string", description: "Source session id from porthole_tour_discover." },
-                    sourceTourId: { type: "string", description: "Source Tour id from porthole_tour_discover." },
-                    targetTourId: { type: "string", description: "Optional preferred id for the Imported Tour." },
-                    replace: { type: "boolean", description: "Ask VS Code to confirm replacing a same-id current-session Tour. Default false." },
-                },
-                required: ["sourceSessionId", "sourceTourId"],
-            },
-            handler: async (args) => importSavedTour(args, getSession),
-        },
-        {
-            name: "porthole_tour_cleanup_legacy",
-            description:
-                "Permanently delete one exact record that Saved Tour Discovery marked LEGACY " +
-                "COPY. VS Code shows the provenance evidence and requires confirmation. " +
-                "UNCERTAIN records are refused, and same-ID Tours elsewhere are never touched. " +
-                "Use only when the user explicitly asks to clean up that discovered copy.",
-            parameters: {
-                type: "object",
-                properties: {
-                    sourceSessionId: { type: "string", description: "Claimed session id from Saved Tour Discovery." },
-                    sourceTourId: { type: "string", description: "Exact LEGACY COPY Tour id from Saved Tour Discovery." },
-                },
-                required: ["sourceSessionId", "sourceTourId"],
-            },
-            handler: async (args) => cleanupLegacyTour(args, getSession),
-        },
-
-        {
-            name: "porthole_tour_manage",
-            description:
-                "Switch, close, archive, unarchive or delete a Tour in this Copilot session's " +
-                "Porthole window, by id.\n\n" +
-                "  activate - make this the tour the user is walking, loading it from disk if " +
-                "needed from this session's Tour Library.\n" +
-                "  goto     - activate it and jump straight to a particular step.\n" +
-                "  close    - stop walking it. It stays in the library, in the Problems panel " +
-                "and on disk.\n" +
-                "  archive  - hide it durably from the default Tour Library while keeping it " +
-                "saved and searchable with porthole_tours includeArchived.\n" +
-                "  unarchive - return an archived Tour to the default Tour Library.\n" +
-                "  delete   - remove it from the library and from disk. Destructive; only when " +
-                "the user asks.\n" +
-                "  diff     - open the Step diff for a step of a Tour with a Recorded comparison: " +
-                "the native VS Code diff of what that change did to the step's file, beside the " +
-                "source. Does not move the Tour. The Tour must be loaded in that window.\n\n" +
-                "Use porthole_tours first to find the id. Close, Archive and Delete are distinct: " +
-                "prefer close for a pause, archive for durable decluttering, and delete only " +
-                "when the user wants the Tour permanently removed.",
-            parameters: {
-                type: "object",
-                properties: {
-                    tourId: {
-                        type: "string",
-                        description: "The tour's id, as reported by porthole_tours.",
-                    },
-                    action: {
-                        type: "string",
-                        enum: ["activate", "goto", "close", "archive", "unarchive", "delete", "diff"],
-                        description: "What to do with it. Defaults to activate.",
-                    },
-                    step: {
-                        type: "integer",
-                        description: "For 'goto' and 'diff': the step, 0-based. 'diff' defaults to the current step.",
-                    },
-                    side: {
-                        type: "string",
-                        enum: ["saved", "target"],
-                        description:
-                            "For 'diff': compare against the saved file (default) or the recorded " +
-                            "target revision.",
-                    },
-                    windowId: {
-                        type: "string",
-                        description:
-                            "Optional owned Porthole window for activate, goto, close, or diff. It is " +
-                            "rejected for archive, unarchive, and delete.",
-                    },
-                },
-                required: ["tourId"],
-            },
-            handler: async (args) => manage(args, getSession),
-        },
-    ];
+    return bindToolSubset(loadManifest(), toolHandlers(getSession));
 }

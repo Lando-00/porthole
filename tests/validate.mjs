@@ -9,6 +9,24 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+    READ_ONLY_TOOLS,
+    bindCommands,
+    bindTools,
+    createCommandHandlers,
+    loadManifest,
+    mergeHandlerMaps,
+    readManifestSource,
+    validateManifest,
+} from "../extensions/porthole/lib/manifest.mjs";
+import { toolHandlers as annotateToolHandlers } from "../extensions/porthole/lib/annotate.mjs";
+import { toolHandlers as openSessionToolHandlers } from "../extensions/porthole/lib/opensession.mjs";
+import { toolHandlers as problemToolHandlers } from "../extensions/porthole/lib/problems.mjs";
+import { toolHandlers as changeToolHandlers } from "../extensions/porthole/lib/changes.mjs";
+import { toolHandlers as tourToolHandlers } from "../extensions/porthole/lib/tour.mjs";
+import { toolHandlers as reviewToolHandlers } from "../extensions/porthole/lib/reviews.mjs";
+import { toolHandlers as previewToolHandlers } from "../extensions/porthole/lib/preview.mjs";
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const failures = [];
@@ -187,14 +205,59 @@ check("every skill's name matches its directory", () => {
     return `${skills().length} skills`;
 });
 
-// Plugin skill names share one namespace with the commands the extension
-// registers, with no prefix to separate them. `/annotate` was proposed for this
-// skill and is already a porthole command - a collision that checking the CLI's
-// built-ins would not have caught, because the clash is with ourselves.
-check("no skill name collides with a porthole command", () => {
+check("dormant extension.json manifest is valid", () => {
+    const { rawBytes, manifest } = readManifestSource();
+    validateManifest(manifest, { rawBytes });
+    if (manifest.commands.length !== 10) {
+        throw new Error(`expected 10 commands in extension.json, got ${manifest.commands.length}`);
+    }
+    if (manifest.tools.length !== 17) {
+        throw new Error(`expected 17 tools in extension.json, got ${manifest.tools.length}`);
+    }
+    const idempotentCount = manifest.tools.filter((t) => t.idempotent === true).length;
+    if (idempotentCount !== READ_ONLY_TOOLS.size) {
+        throw new Error(
+            `expected ${READ_ONLY_TOOLS.size} read-only idempotent tools, got ${idempotentCount}`,
+        );
+    }
+    return `${manifest.commands.length} commands, ${manifest.tools.length} tools, ${rawBytes} bytes`;
+});
+
+check("extension.json tools match all 7 tool modules bidirectionally", () => {
+    const manifest = loadManifest();
+    const getSession = () => null;
+    const merged = mergeHandlerMaps([
+        annotateToolHandlers(getSession),
+        openSessionToolHandlers(getSession),
+        problemToolHandlers(getSession),
+        changeToolHandlers(getSession),
+        tourToolHandlers(getSession),
+        reviewToolHandlers(getSession),
+        previewToolHandlers(getSession),
+    ]);
+    const bound = bindTools(manifest, merged);
+    return `${bound.length} tools bound with zero drift`;
+});
+
+check("extension.json commands match the command handler registry bidirectionally", () => {
+    const manifest = loadManifest();
     const ext = readFileSync(join(ROOT, "extensions/porthole/extension.mjs"), "utf8");
-    const block = ext.slice(ext.indexOf("commands: ["), ext.indexOf("tools: ["));
-    const commands = new Set([...block.matchAll(/^\s+name: "([\w-]+)"/gm)].map((m) => m[1]));
+    if (!ext.includes("createCommandHandlers(")) {
+        throw new Error("extension.mjs must build commands through createCommandHandlers(");
+    }
+    if (!ext.includes("bindCommands(")) {
+        throw new Error("extension.mjs must bind commands through bindCommands(");
+    }
+    if (!ext.includes("bindTools(")) {
+        throw new Error("extension.mjs must bind tools through bindTools(");
+    }
+    const bound = bindCommands(manifest, createCommandHandlers(() => null));
+    return `${bound.length} commands bound with zero drift`;
+});
+
+check("no skill name collides with a porthole command", () => {
+    const manifest = loadManifest();
+    const commands = new Set(manifest.commands.map((c) => c.name));
     if (commands.size === 0) throw new Error("found no extension commands to check against");
     const clashes = skills()
         .map((s) => s.dir)
@@ -683,24 +746,25 @@ check("closing a tour is not the same as deleting it", () => {
 });
 
 check("every registered tool is documented in the README", () => {
-    // Documentation drift is invisible until someone goes looking for a tool
-    // that was never written down. The tool table is the only list a user
-    // reads, so a tool missing from it effectively does not exist.
-    const libDir = join(ROOT, "extensions/porthole/lib");
-    const names = new Set();
-    for (const entry of readdirSync(libDir)) {
-        if (!entry.endsWith(".mjs")) continue;
-        const source = readFileSync(join(libDir, entry), "utf8");
-        for (const m of source.matchAll(/name:\s*"(porthole_[a-z_]+)"/g)) names.add(m[1]);
-    }
-    if (names.size === 0) throw new Error("no tools found; the detection here has rotted");
+    const manifest = loadManifest();
+    const manifestNames = new Set(manifest.tools.map((t) => t.name));
+    if (manifestNames.size === 0) throw new Error("no tools found in extension.json");
 
     const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-    const missing = [...names].filter((name) => !readme.includes(`\`${name}\``));
+    const missing = [...manifestNames].filter((name) => !readme.includes(`\`${name}\``));
     if (missing.length) {
         throw new Error(`not in the README tool table: ${missing.join(", ")}`);
     }
-    return `${names.size} tools documented`;
+
+    const documented = new Set(
+        [...readme.matchAll(/`(porthole_[a-z0-9_]+)`/g)].map((m) => m[1]),
+    );
+    const extra = [...documented].filter((name) => !manifestNames.has(name));
+    if (extra.length) {
+        throw new Error(`documented in README but absent from extension.json: ${extra.join(", ")}`);
+    }
+
+    return `${manifestNames.size} tools documented bidirectionally`;
 });
 
 // ---------------------------------------------------------------------------

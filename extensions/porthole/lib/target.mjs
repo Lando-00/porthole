@@ -1,27 +1,67 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { copilotHome } from "./config.mjs";
 import { sessionIdentity } from "./ownership.mjs";
 
-/**
- * Resolves the current Copilot session lazily.
- *
- * Tool definitions are created before joinSession returns, so most callers hold
- * a getter rather than the session object itself.
- */
 export function currentSession(source) {
     return typeof source === "function" ? source() : source || null;
 }
 
-export function sessionPath(source) {
-    const session = currentSession(source);
-    return typeof session?.workspacePath === "string" && session.workspacePath
-        ? session.workspacePath
+function workspaceFolderId(workspacePath) {
+    return typeof workspacePath === "string" && workspacePath
+        ? sessionIdentity({ sessionPath: workspacePath }).sessionId
         : null;
 }
 
+export function resolveSessionId(source, ctx = null) {
+    if (typeof ctx?.sessionId === "string" && ctx.sessionId) return ctx.sessionId;
+    const session = currentSession(source);
+    if (typeof session?.sessionId === "string" && session.sessionId) return session.sessionId;
+    return workspaceFolderId(session?.workspacePath);
+}
+
+export function hasSessionIdentityConflict(source, ctx = null) {
+    const session = currentSession(source);
+    const folderId = workspaceFolderId(session?.workspacePath);
+    const id = resolveSessionId(session, ctx);
+    return Boolean(folderId && id && folderId.toLowerCase() !== id.toLowerCase());
+}
+
+export function sessionPath(source, ctx = null) {
+    const session = currentSession(source);
+    if (hasSessionIdentityConflict(session, ctx)) return null;
+    if (typeof session?.workspacePath === "string" && session.workspacePath) {
+        return session.workspacePath;
+    }
+    const id = resolveSessionId(session, ctx);
+    if (!id) return null;
+    const dir = join(copilotHome(), "session-state", id);
+    return existsSync(dir) ? dir : null;
+}
+
+export function sessionWithContext(source, ctx = null) {
+    const session = currentSession(source);
+    if (!session || hasSessionIdentityConflict(session, ctx)) return null;
+    const id = resolveSessionId(session, ctx);
+    if (!id || session.sessionId === id) return session;
+    return Object.assign(Object.create(session), { sessionId: id });
+}
+
 export function companionOptions(contextPath, source, extra = {}) {
-    const identity = sessionIdentity({ sessionPath: sessionPath(source) });
+    const { ctx = null, ...rest } = extra;
+    const session = currentSession(source);
+    const rawWorkspacePath =
+        typeof session?.workspacePath === "string" && session.workspacePath
+            ? session.workspacePath
+            : null;
+    const identity = sessionIdentity({
+        sessionId: resolveSessionId(session, ctx),
+        sessionPath: rawWorkspacePath || sessionPath(session, ctx),
+    });
     return {
         contextPath,
         ...identity,
-        ...extra,
+        ...rest,
     };
 }
