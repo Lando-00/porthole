@@ -14,6 +14,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { findCompanions } from "./companion.mjs";
+import { resolveSessionCwd } from "./cwd.mjs";
 import { projectRoot } from "./git.mjs";
 
 // ---------------------------------------------------------------------------
@@ -300,7 +301,8 @@ export function examplePrompt(root, files, connected) {
  * already running.
  */
 export async function example(session) {
-    const root = projectRoot(process.cwd());
+    const cwd = await resolveSessionCwd(session);
+    const root = projectRoot(cwd);
     if (!root || !existsSync(root)) {
         return "porthole: could not work out which project this is.";
     }

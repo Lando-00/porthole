@@ -14,6 +14,7 @@
 // `openSession`, and opensession.mjs already needs `callCompanion`.
 
 import { findCompanions, isCompanionInstalled } from "./companion.mjs";
+import { normalizeCwd, resolveSessionCwd } from "./cwd.mjs";
 import { openSession, planOpenSession, resolveSessionId, resolveSessionPath } from "./opensession.mjs";
 import { classifyOwnership } from "./ownership.mjs";
 
@@ -66,13 +67,15 @@ export async function ensureCompanion(getSession, options = {}) {
     // wrong thing. `explain()` already says the right thing for this case.
     if (!isCompanionInstalled()) return { opened: false, note: "" };
 
+    const cwd = normalizeCwd(options.cwd) || (await resolveSessionCwd(session));
+
     // Plan before launching, because two of the three outcomes must not launch
     // at all and openSession reports both by *returning* a message rather than
     // throwing - so calling it blind would swallow the diagnosis, wait the full
     // fifteen seconds, and then blame the workspace-trust dialog.
     let plan;
     try {
-        plan = planOpenSession(session, null, { revealPlan: false });
+        plan = planOpenSession(session, null, { revealPlan: false, cwd });
     } catch (err) {
         return { opened: false, note: `\n  could not work out how to open an editor - ${err?.message || err}` };
     }
@@ -85,7 +88,7 @@ export async function ensureCompanion(getSession, options = {}) {
     // both places would stack two waits back to back.
     let outcome;
     try {
-        outcome = await openSession(session, null, { revealPlan: false, notifyIfSilent: false });
+        outcome = await openSession(session, null, { revealPlan: false, notifyIfSilent: false, cwd });
     } catch (err) {
         return { opened: false, note: `\n  could not open an editor - ${err?.message || err}` };
     }

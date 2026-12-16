@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { config, configPath, copilotHome, loadConfig } from "./config.mjs";
 import { callCompanion, explain, findCompanions } from "./companion.mjs";
+import { resolveSessionCwd } from "./cwd.mjs";
 import { connectedIdes, resolveEditorExe, resolveEditorTarget, whichEditor } from "./editor.mjs";
 import * as endpoint from "./endpoint.mjs";
 import { findEndpoints, portholeHome } from "./endpoint.mjs";
@@ -51,14 +52,14 @@ class Report {
 
 export async function doctor(session, ctx) {
     const report = new Report();
-    const cwd = process.cwd();
+    const cwd = await resolveSessionCwd(session, { ctx });
 
     versions(report, ctx);
     configSection(report);
     editors(report);
     ides(report, cwd);
     await companion(report, cwd, session);
-    reverseChannel(report, session, ctx);
+    reverseChannel(report, session, ctx, cwd);
     await toursSection(report, cwd, session);
     sessionSection(report, session, ctx);
     gitSection(report, cwd);
@@ -258,10 +259,10 @@ function reportDelivery(report, result) {
  * on both sides, but the directories they each write to are different, so every
  * message vanishes.
  */
-function reverseChannel(report, session, ctx) {
+function reverseChannel(report, session, ctx, cwd) {
     report.section("reverse channel");
 
-    const me = endpoint.describe(session, ctx);
+    const me = endpoint.describe(session, ctx, { cwd });
     if (!me.endpointId) {
         report.add("fail", "this session has no endpoint id", "reload the extension");
         return;

@@ -31,6 +31,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { joinSession } from "@github/copilot-sdk/extension";
 
 import { config, reportConfigProblems } from "./lib/config.mjs";
+import { resolveSessionCwd, watchSessionCwd } from "./lib/cwd.mjs";
 import {
     annotate,
     clearAnnotations,
@@ -128,17 +129,18 @@ function emptyPlaceholder(outDir, label, relPath) {
 
 async function handleVsDiff(session, ctx) {
     const raw = (ctx.args || "").trim();
-    const cwd = process.cwd();
+    const cwd = await resolveSessionCwd(session, { ctx });
 
     // Two explicit paths: diff them directly, no git involved.
     const parts = raw.split(/\s+/).filter(Boolean);
-    if (parts.length === 2 && parts.every((p) => existsSync(p))) {
-        const target = resolveEditorTarget(dirname(resolve(parts[0])));
+    const resolvedParts = parts.length === 2 ? parts.map((p) => resolve(cwd, p)) : [];
+    if (resolvedParts.length === 2 && resolvedParts.every((p) => existsSync(p))) {
+        const target = resolveEditorTarget(dirname(resolvedParts[0]));
         if (!target) {
             await session.log("porthole: no editor found on PATH.");
             return;
         }
-        launchEditor(session, target.command, ["--reuse-window", "--diff", resolve(parts[0]), resolve(parts[1])]);
+        launchEditor(session, target.command, ["--reuse-window", "--diff", resolvedParts[0], resolvedParts[1]]);
         await session.log(`porthole: opened a diff of ${parts[0]} and ${parts[1]}.`);
         return;
     }
@@ -249,14 +251,15 @@ async function handleAnnotate(session, ctx) {
     const split = raw.indexOf(" ");
     const locator = split === -1 ? raw : raw.slice(0, split);
     const message = split === -1 ? "" : raw.slice(split + 1).trim();
+    const cwd = await resolveSessionCwd(session, { ctx });
 
-    const target = parseTarget(locator);
+    const target = parseTarget(locator, cwd);
     if (!target || target.kind === "symbol") {
-        await session.log(await goto(session, locator, message));
+        await session.log(await goto(session, locator, message, cwd));
         return;
     }
 
-    const file = resolveFile(target.file);
+    const file = resolveFile(target.file, cwd);
     if (!file) {
         await session.log(`porthole: file not found - ${target.file}`);
         return;
@@ -275,7 +278,7 @@ async function handleAnnotate(session, ctx) {
                     },
                 ],
             },
-            process.cwd(),
+            cwd,
             session,
         ),
     );
@@ -408,7 +411,8 @@ const session = await joinSession({
 // the listener is what makes "Send to Copilot" arrive. Both start at load
 // rather than on first command, because the endpoint id - unlike the session
 // id - is known immediately.
-endpoint.start(session, { version: pluginVersion(), projectRoot: projectRoot(process.cwd()) });
+endpoint.start(session, { version: pluginVersion() });
+watchSessionCwd(session, (cwd) => endpoint.touch(session, null, { cwd }));
 outbox.start(session);
 
 // The plugin extension itself loads once per Copilot session, so this is a
