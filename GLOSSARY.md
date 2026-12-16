@@ -20,6 +20,13 @@ The executable part of the CLI plugin that joins a Copilot session and provides
 commands, tools, routing policy, and transport participation.
 _Avoid_: Companion, CLI plugin
 
+**Dormant CLI extension**:
+A CLI extension whose commands and tools are advertised to a Copilot session
+without a running process until the user or model first invokes Porthole. While
+dormant, the session has no live CLI endpoint and cannot receive reverse-channel
+messages from VS Code until Porthole is invoked from the session.
+_Avoid_: Disconnected session, uninstalled plugin
+
 **Companion**:
 The Porthole VS Code extension that presents and executes visual interactions
 inside one Porthole window.
@@ -29,6 +36,12 @@ _Avoid_: CLI extension, plugin
 One Copilot CLI conversation and its durable task context. It is the
 authoritative identity for Porthole ownership.
 _Avoid_: Terminal session, repository session
+
+**Session working directory**:
+The live directory a Copilot session is currently operating in, which may move
+during the session. Porthole resolves files, repositories, and workspace targets
+from the current session working directory rather than where a process started.
+_Avoid_: Startup directory, extension cwd
 
 **Porthole window**:
 A VS Code window owned by one exact Copilot session. Ownership is which Copilot
@@ -187,9 +200,10 @@ lasts only for that host lifetime.
 _Avoid_: Porthole window, VS Code process
 
 **Disconnected window**:
-A Porthole window whose owning Copilot session has no live CLI process. It
-retains its binding and Tour Library until that exact session resumes or the
-user explicitly clears the binding.
+A Porthole window whose owning Copilot session has no live CLI endpoint — either
+because the session is not running or because its CLI extension is still
+dormant. It retains its binding and Tour Library until that exact session
+activates Porthole or the user explicitly clears the binding.
 _Avoid_: Unbound window, stale window
 
 **Unbound window**:

@@ -21,6 +21,13 @@ Windows is the primary tested platform.
 Issues and specs are tracked in GitHub Issues for `Lando-00/porthole`. See
 `docs/agents/issue-tracker.md`.
 
+### Triage labels
+
+Uses the five default triage labels (`needs-triage`, `needs-info`,
+`ready-for-agent`, `ready-for-human`, `wontfix`). See
+`docs/agents/triage-labels.md`.
+
 ### Domain docs
 
-This repository uses a single-context layout. See `docs/agents/domain.md`.
+This repository uses a single-context layout (`GLOSSARY.md` + `docs/adr/`). See
+`docs/agents/domain.md`.

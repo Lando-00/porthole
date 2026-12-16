@@ -1,16 +1,44 @@
-# Domain docs
+# Domain Docs
 
-This is a single-context repository.
+This is a single-context repository. How the engineering skills should consume
+this repo's domain documentation when exploring the codebase.
 
-Before exploring domain behavior, read these when they exist:
+## Before exploring, read these
 
-- `CONTEXT.md` at the repository root
-- ADRs under `docs/adr/` that touch the area being changed
+- **`GLOSSARY.md`** at the repo root
+- **`docs/adr/`**: read ADRs that touch the area you're about to work in
 
-If they do not exist, proceed silently. `/grill-with-docs`,
-`/domain-modeling`, and `/improve-codebase-architecture` create them only when
-the project has real terminology or decisions to record.
+If any of these files don't exist, **proceed silently**. Don't flag their
+absence; don't suggest creating them upfront. The `/domain-modeling` skill
+(reached via `/grill-with-docs`, `/grill-docs`, and
+`/improve-codebase-architecture`) creates or updates them lazily when terms or
+decisions actually get resolved.
 
-Use the glossary's established terms rather than inventing synonyms. If a
-proposal conflicts with an ADR, identify the ADR and make the contradiction
-explicit instead of silently overriding it.
+## File structure
+
+Single-context repo:
+
+```text
+/
+├── GLOSSARY.md
+└── docs/adr/
+    ├── 0001-session-owned-windows-fail-closed.md
+    └── ...
+```
+
+## Use the glossary's vocabulary
+
+When your output names a domain concept (in an issue title, a refactor proposal,
+a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't
+drift to synonyms the glossary explicitly avoids.
+
+If the concept you need isn't in the glossary yet, that's a signal: either
+you're inventing language the project doesn't use (reconsider) or there's a real
+gap (note it for `/domain-modeling`).
+
+## Flag ADR conflicts
+
+If your output contradicts an existing ADR, surface it explicitly rather than
+silently overriding:
+
+> _Contradicts ADR-0002 (a session may own several windows), but worth reopening because…_
