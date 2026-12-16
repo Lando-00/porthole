@@ -3,7 +3,7 @@ const path = require("node:path");
 
 const vscode = require("vscode");
 
-const { findWorkspaceSession, describeSession } = require("./session");
+const { resolveWindowBinding, describeSession, hasLiveSessionLock } = require("./session");
 const capabilities = require("./capabilities");
 
 const COLORS = [
@@ -15,6 +15,8 @@ const COLORS = [
 ];
 
 let statusBar = null;
+let sessionWatcher = null;
+let watchedSessionDir = null;
 
 function unquote(value) {
     const text = String(value || "").trim();
@@ -63,12 +65,14 @@ function matchingEndpoint(sessionId) {
         return null;
     }
 
+    const expectedId = String(sessionId || "").toLowerCase();
     for (const entry of entries) {
         if (!entry.startsWith("cli-") || !entry.endsWith(".json")) continue;
         try {
             const endpoint = JSON.parse(fs.readFileSync(path.join(dir, entry), "utf8"));
             if (
-                endpoint.sessionId === sessionId &&
+                typeof endpoint.sessionId === "string" &&
+                endpoint.sessionId.toLowerCase() === expectedId &&
                 Number.isInteger(endpoint.pid) &&
                 isAlive(endpoint.pid)
             ) {
@@ -88,7 +92,7 @@ function colourFor(sessionId) {
 }
 
 function identity() {
-    const session = findWorkspaceSession();
+    const session = resolveWindowBinding().session;
     if (!session) return { state: "unbound" };
 
     const info = describeSession(session);
@@ -102,6 +106,7 @@ function identity() {
     });
     return {
         ...health,
+        dormant: health.state === "disconnected" && hasLiveSessionLock(session.dir),
         label: endpoint?.sessionName || sessionLabel(session),
         sessionId: session.id,
         repository: info.project ? path.basename(info.project) : null,
@@ -146,6 +151,9 @@ function refresh() {
     statusBar.tooltip = [
         `Copilot session: ${current.label}`,
         `Health: ${healthText}`,
+        current.dormant
+            ? "Session is running, Porthole bridge is dormant — run /porthole or /cops in Copilot to wake it."
+            : null,
         current.missingCapabilities?.length
             ? `Missing: ${current.missingCapabilities.join(", ")}`
             : null,
@@ -160,16 +168,53 @@ function refresh() {
     statusBar.show();
 }
 
+function closeSessionWatcher() {
+    if (sessionWatcher) {
+        sessionWatcher.close();
+        sessionWatcher = null;
+    }
+    watchedSessionDir = null;
+}
+
+function syncSessionWatcher() {
+    const session = resolveWindowBinding().session;
+    const nextDir = session?.dir || null;
+    if (nextDir === watchedSessionDir) return;
+    closeSessionWatcher();
+    if (!nextDir) return;
+    try {
+        sessionWatcher = fs.watch(nextDir, { persistent: false }, (_event, filename) => {
+            if (!filename || /^inuse\.\d+\.lock$/.test(String(filename))) refresh();
+        });
+        if (typeof sessionWatcher.on === "function") {
+            sessionWatcher.on("error", closeSessionWatcher);
+        }
+        watchedSessionDir = nextDir;
+    } catch {
+        closeSessionWatcher();
+    }
+}
+
 function activate(context) {
     statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 101);
     statusBar.name = "porthole session identity";
     statusBar.command = "workbench.view.extension.porthole";
     context.subscriptions.push(statusBar);
 
+    syncSessionWatcher();
     refresh();
     context.subscriptions.push(
         vscode.window.onDidChangeWindowState((event) => event.focused && refresh()),
-        vscode.workspace.onDidChangeWorkspaceFolders(refresh),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => {
+            syncSessionWatcher();
+            refresh();
+        }),
+        {
+            dispose: () => {
+                closeSessionWatcher();
+                statusBar = null;
+            },
+        },
     );
 
     for (const delay of [2000, 5000, 10000]) {

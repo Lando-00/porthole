@@ -12,6 +12,7 @@ const { execFile } = require("node:child_process");
 
 const vscode = require("vscode");
 
+const { workspaceBinding } = require("./binding");
 const { diag } = require("./log");
 
 function copilotHome() {
@@ -47,6 +48,28 @@ function findWorkspaceSession() {
         if (isSessionDir(dir)) return { id: relative, dir, source: "workspace" };
     }
     return null;
+}
+
+function resolveWindowBinding() {
+    const binding = workspaceBinding(vscode);
+    if (binding.state === "conflicted") {
+        return { state: "conflicted", session: null };
+    }
+    if (binding.state !== "bound") {
+        return { state: "unbound", session: null };
+    }
+    const workspaceSession = findWorkspaceSession();
+    const sameId =
+        workspaceSession &&
+        workspaceSession.id.toLowerCase() === binding.sessionId.toLowerCase();
+    return {
+        state: "bound",
+        session: {
+            id: sameId ? workspaceSession.id : binding.sessionId,
+            dir: sameId ? workspaceSession.dir : binding.sessionFolder,
+            source: "workspace",
+        },
+    };
 }
 
 function findSession() {
@@ -103,10 +126,15 @@ function liveLock(dir) {
     for (const name of entries) {
         const match = /^inuse\.(\d+)\.lock$/.exec(name);
         if (!match) continue;
-        if (!isAlive(Number(match[1]))) continue; // stale lock from a finished CLI
+        const pid = Number(match[1]);
+        if (!Number.isInteger(pid) || pid <= 0 || !isAlive(pid)) continue;
         newest = Math.max(newest, mtime(path.join(dir, name)));
     }
     return newest;
+}
+
+function hasLiveSessionLock(dir) {
+    return Boolean(dir && liveLock(dir) > 0);
 }
 
 function mtime(file) {
@@ -287,6 +315,8 @@ async function readTodos(dbPath, extensionUri) {
 module.exports = {
     findSession,
     findWorkspaceSession,
+    resolveWindowBinding,
+    hasLiveSessionLock,
     describeSession,
     readTodos,
     sessionRoot,

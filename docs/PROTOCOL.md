@@ -672,7 +672,13 @@ legacy-companion route baseline remains available for older companion builds.
 
 Session Binding is the exact session folder present in the workspace, not the
 liveness of a CLI endpoint. Endpoint exit therefore changes Connected to
-Disconnected rather than Unbound. The companion's explicit **Clear session
+Disconnected rather than Unbound. On Copilot CLI `1.0.116+`, the CLI extension
+activates on demand rather than at session startup. When a bound Copilot session
+has a live `inuse.<pid>.lock` in its session folder but its CLI extension is
+still dormant, the Porthole window stays **Disconnected** rather than adding a
+fifth health state. In that case, the Companion status bar tooltip states that
+the Porthole bridge is dormant and instructs the user to run `/porthole` or
+`/cops` in Copilot to wake it. The companion's explicit **Clear session
 binding** action confirms the session name, removes only that workspace folder,
 and leaves every Session Artifact on disk. Its command visibility is driven by
 the exact workspace session, never the broader live-session display fallback.
@@ -702,18 +708,23 @@ and sidebar state resolve against whichever folder happened to appear first.
 }
 ```
 
-Written on load, refreshed on each command, deleted on unload.
+Written when the CLI extension loads, refreshed on each command, and deleted on
+unload. On Copilot CLI `1.0.116+`, the CLI extension starts dormant on demand
+and does not publish `cli-<endpointId>.json` until the first Porthole command or
+tool call wakes it. On a resumed session, run `/porthole` or `/cops` to wake the
+CLI extension and publish presence.
 
 > **Identity caveat.** `ctx.sessionId` is only available inside a command
-> handler. At load the extension tries the basename of `session.workspacePath`.
-> If that is unavailable, the presence file is still written — with
-> `sessionId: null` — because the address is `endpointId`, which is always
-> known. `sessionId` and `sessionName` are filled in as soon as a command
-> reveals them.
+> handler. When the CLI extension loads, it reads the basename of
+> `session.workspacePath`. If that is unavailable, it still writes the presence
+> file with `sessionId: null`, because the transport address is `endpointId`,
+> which is always known once loaded. `sessionId` and `sessionName` are filled in
+> as soon as a command reveals them.
 >
-> This is why the reverse channel is keyed on `endpointId`: it works from the
-> first moment the extension loads, whether or not a porthole command has ever
-> run. The quick-pick falls back to `cwd` when there is no session name yet.
+> Keying the reverse channel on `endpointId` keeps it working as soon as the CLI
+> extension is awake, even on older CLI builds that load extensions eagerly
+> before a Porthole command runs. In unbound windows, the quick-pick falls back
+> to `cwd` when there is no session name yet.
 
 ### Liveness
 
@@ -801,7 +812,29 @@ is hosted — as information, not as a fault.
 
 Only the outbox for **its own** `endpointId` is polled, and `endpointId` is
 unique per process, so two CLI processes cannot take each other's messages —
-including two processes attached to the same resumed session.
+including two processes attached to the same resumed session. On Copilot CLI
+`1.0.116+`, the CLI extension starts watching and polling its outbox only after
+the first Porthole command or tool call wakes it. Run `/porthole` or `/cops` on
+a resumed session to wake the reverse channel.
+
+### Target selection and bound-window routing
+
+In a bound Porthole window, the Companion filters endpoint candidates strictly
+to live CLI endpoints whose `sessionId` matches the window's Session Binding. A
+window with conflicting session folders fails closed and refuses to send. One
+matching endpoint is selected automatically. Multiple matching endpoints open a
+picker limited to those matching endpoints. If no matching endpoint is
+live, including when only unrelated sessions or endpoints with `sessionId: null`
+are running, Send fails closed and never falls back to another Copilot session.
+When the bound session folder has a live `inuse.<pid>.lock`, the Companion warns
+that the Copilot session is running with a dormant Porthole bridge and tells the
+user to run `/porthole` or `/cops` in that session. Otherwise, it warns that the
+bound Copilot session has no live CLI endpoint and tells the user to resume that
+session and run `/porthole` or `/cops`.
+
+In an Unbound window, the Companion considers all live CLI endpoints. One live
+endpoint is selected automatically, multiple live endpoints open a picker, and
+zero live endpoints show the no-session warning.
 
 ### Atomicity and delivery semantics
 
